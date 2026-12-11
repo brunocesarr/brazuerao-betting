@@ -60,6 +60,9 @@ model Bet {
 
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   group       BetGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, groupId, season])
+  @@index([groupId, season])
 }
 
 model ScoringRule {
@@ -92,6 +95,7 @@ model BetGroup {
   userBetGroups UserBetGroup[]
   scoringRuleBetGroups ScoringRuleBetGroup[]
   bets Bet[]
+  groupSeasons GroupSeason[]
 }
 
 model UserBetGroup {
@@ -119,4 +123,66 @@ model ScoringRuleBetGroup {
   scoringRule     ScoringRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
 
   @@unique([groupId, ruleId])
+}
+
+enum SeasonStatus {
+  UPCOMING // created, bets not open yet
+  OPEN // accepting bets
+  LOCKED // bets closed, league in progress
+  FINISHED // league over, results frozen
+
+  @@map("SeasonStatus")
+}
+
+model Season {
+  year           Int          @id
+  status         SeasonStatus @default(UPCOMING)
+  betsCloseAt    DateTime
+  finalStandings Json? // frozen table (Globo Esporte team names) written at close
+  closedAt       DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt @default(now())
+
+  groupSeasons   GroupSeason[]
+}
+
+// A group's participation in one season: its own deadline and a frozen copy
+// of the scoring rules in force that year. BetGroup.deadlineAt is legacy and
+// kept in sync (dual-write) until this table is verified in production.
+model GroupSeason {
+  id            String    @id @default(cuid())
+  groupId       String
+  year          Int
+  deadlineAt    DateTime
+  rulesSnapshot Json // array of rules as scored that year
+  closedAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt @default(now())
+
+  group         BetGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  season        Season    @relation(fields: [year], references: [year], onDelete: Restrict)
+  results       GroupSeasonResult[]
+
+  @@unique([groupId, year])
+  @@index([year])
+}
+
+// Frozen final ranking of a group for one season, written when the season
+// closes. username is copied so history survives renames/account deletion
+// (userId is therefore intentionally not a foreign key).
+model GroupSeasonResult {
+  groupSeasonId String
+  userId        String
+  username      String
+  position      Int // shared on ties
+  sortOrder     Int // exact display order, including tie-breaks
+  totalScore    Int
+  score         Json // [{ ruleId, score, teams }]
+  predictions   Json
+  createdAt     DateTime @default(now())
+
+  groupSeason   GroupSeason @relation(fields: [groupSeasonId], references: [id], onDelete: Cascade)
+
+  @@id([groupSeasonId, userId])
+  @@index([userId])
 }

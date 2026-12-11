@@ -102,10 +102,25 @@ const betRulesSeed = async () => {
   }
 }
 
+// Only creates a missing 2026 season (the migration already backfills it);
+// never overwrites an existing one, so status/finalStandings survive reseeding.
+const seasonSeed = async () => {
+  await prisma.season.upsert({
+    where: { year: 2026 },
+    update: {},
+    create: {
+      year: 2026,
+      status: 'LOCKED',
+      betsCloseAt: new Date('2026-01-28T20:59:59Z'),
+    },
+  })
+}
+
 const seed = async () => {
   await requestStatusSeed()
   await roleGroupSeed()
   await betRulesSeed()
+  await seasonSeed()
 }
 
 seed()
