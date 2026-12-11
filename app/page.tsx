@@ -1,12 +1,13 @@
 'use client'
 
 import CountdownTimer from '@/components/home/CountdownTimer'
-import { Dates } from '@/constants/constants'
+import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useSession } from 'next-auth/react'
 import Link from 'next/link'
 
 export default function Home() {
   const { status } = useSession()
+  const { year, betsCloseAt, isLoading: seasonLoading } = useSeason()
 
   return (
     <div className="min-h-screen">
@@ -19,7 +20,7 @@ export default function Home() {
           <div className="mx-auto max-w-4xl text-center">
             <div className="mb-6 inline-block">
               <span className="rounded-full bg-white/20 px-8 py-2 text-sm font-semibold text-white backdrop-blur-sm">
-                ⚽ Temporada {new Date().getFullYear()}
+                ⚽ Temporada {year}
               </span>
             </div>
 
@@ -37,24 +38,23 @@ export default function Home() {
               compita!
             </p>
 
-            {new Date(Dates.EXPIRATION_DATE_BET) <= new Date() ? (
+            {seasonLoading ? null : !betsCloseAt ||
+              betsCloseAt <= new Date() ? (
               <div className="mb-12 flex flex-col items-center justify-center gap-6 rounded-xl bg-slate-950/10 p-8 backdrop-blur-sm">
                 <p className="text-lg text-gray-400">
-                  Contagem regressiva para o começo do Brasileirão{' '}
-                  {new Date().getFullYear()} encerrou...
+                  Contagem regressiva para o começo do Brasileirão {year}{' '}
+                  encerrou...
                 </p>
                 <div className="flex justify-center min-w-full gap-4 text-center md:flex">
                   <div className="rounded-xl bg-white/10 p-6 backdrop-blur-sm">
                     <div className="text-2xl font-bold text-white">
-                      Está aberta a temporada {new Date().getFullYear()}
+                      Está aberta a temporada {year}
                     </div>
                   </div>
                 </div>
               </div>
             ) : (
-              <CountdownTimer
-                targetDate={new Date(Dates.EXPIRATION_DATE_BET)}
-              />
+              <CountdownTimer targetDate={betsCloseAt} year={year} />
             )}
 
             <div className="mb-16 flex flex-col justify-center gap-4 sm:flex-row">
@@ -189,7 +189,7 @@ export default function Home() {
               Pronto para mostrar suas habilidades?
             </h2>
             <p className="text-primary-100 mx-auto mb-10 max-w-2xl text-xl">
-              Junte-se a nós fazendo suas previsões para o Brasileirão 2026
+              Junte-se a nós fazendo suas previsões para o Brasileirão {year}
             </p>
             <Link
               href="/register"

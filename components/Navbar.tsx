@@ -1,5 +1,6 @@
 'use client'
 
+import { useSeason } from '@/lib/contexts/SeasonContext'
 import { Group, Menu, X } from 'lucide-react'
 import { signOut, useSession } from 'next-auth/react'
 import Image from 'next/image'
@@ -60,6 +61,7 @@ const USER_MENU_ITEMS: UserMenuItem[] = [
 // ============================================================================
 
 export default function Navbar() {
+  const { year } = useSeason()
   const { data: session } = useSession()
   const pathname = usePathname()
   const router = useRouter()
@@ -183,7 +185,7 @@ export default function Navbar() {
                 Brazuerao
               </h1>
               <p className="-mt-1 text-xs font-semibold text-primary-50">
-                {new Date().getFullYear()}
+                {year}
               </p>
             </div>
           </Link>

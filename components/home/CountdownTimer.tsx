@@ -4,8 +4,12 @@ import { useEffect, useState } from 'react'
 
 export interface SimpleCountdownProps {
   targetDate?: Date
+  year: number
 }
-export default function SimpleCountdown({ targetDate }: SimpleCountdownProps) {
+export default function SimpleCountdown({
+  targetDate,
+  year,
+}: SimpleCountdownProps) {
   const [timeLeft, setTimeLeft] = useState({
     dias: 0,
     horas: 0,
@@ -36,8 +40,7 @@ export default function SimpleCountdown({ targetDate }: SimpleCountdownProps) {
   return (
     <div className="mb-12 flex flex-col items-center justify-center gap-6 rounded-xl bg-slate-950/10 p-8 backdrop-blur-sm">
       <p className="text-lg text-gray-400">
-        Contagem regressiva para o começo do Brasileirão{' '}
-        {new Date().getFullYear()}
+        Contagem regressiva para o começo do Brasileirão {year}
       </p>
       <div className="grid grid-cols-2 gap-4 text-center md:flex">
         {Object.entries(timeLeft).map(([label, value]) => (

@@ -19,8 +19,10 @@ export default function LeaderboardDetailsPage() {
   const userId = searchParams.get('userId')
   const groupId = searchParams.get('groupId')
 
-  const { leaderboard, getRuleByRuleId, username, groups } = useLeaderboard()
-  const { isExpired } = useBetDeadline(groupId, groups)
+  const { leaderboard, getRuleByRuleId, username, groups, isPastSeason } =
+    useLeaderboard()
+  const { isExpired: groupExpired } = useBetDeadline(groupId, groups)
+  const isExpired = groupExpired || isPastSeason
   const { scoreDetails, loading } = useLeaderboardDetails({
     userId,
     groupId,

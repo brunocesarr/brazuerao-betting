@@ -4,6 +4,7 @@ import { Button } from '@/components/shared/Button'
 import Checkbox from '@/components/shared/Checkbox'
 import DatePickerButton from '@/components/shared/DatePickerButton'
 import { Input } from '@/components/shared/Input'
+import { useSeason } from '@/lib/contexts/SeasonContext'
 import { RuleBet, UserBetGroup } from '@/types/domain'
 import { Globe, Lock, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -48,6 +49,7 @@ export default function CreateEditGroupModal({
   onClose,
   onSubmit,
 }: CreateEditGroupModalProps) {
+  const { year: seasonYear } = useSeason()
   const [errors, setErrors] = useState<
     Partial<Record<keyof GroupFormData, string>>
   >({})
@@ -294,7 +296,7 @@ export default function CreateEditGroupModal({
                 minDate={
                   mode === 'create' ? new Date() : new Date(formData.deadlineAt)
                 }
-                maxDate={new Date(`${new Date().getFullYear()}-12-31`)}
+                maxDate={new Date(`${seasonYear}-12-31`)}
               />
               {errors.deadlineAt && (
                 <p className="mt-1 text-sm text-red-600">{errors.deadlineAt}</p>

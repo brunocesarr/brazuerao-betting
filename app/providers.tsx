@@ -4,6 +4,7 @@ import Footer from '@/components/Footer'
 import Navbar from '@/components/Navbar'
 import { LoadingState } from '@/components/shared/LoadingState'
 import { ConfirmDialogProvider } from '@/lib/contexts/DialogContext'
+import { SeasonProvider } from '@/lib/contexts/SeasonContext'
 import { ToastProvider } from '@/lib/contexts/ToastContext'
 import { Analytics } from '@vercel/analytics/next'
 import { Session } from 'next-auth'
@@ -36,9 +37,11 @@ function ProvidersContent({ children }: { children: React.ReactNode }) {
     <ConfirmDialogProvider>
       <ToastProvider>
         <SessionProvider session={session}>
-          <Navbar />
-          {children}
-          <Footer />
+          <SeasonProvider>
+            <Navbar />
+            {children}
+            <Footer />
+          </SeasonProvider>
         </SessionProvider>
       </ToastProvider>
     </ConfirmDialogProvider>
