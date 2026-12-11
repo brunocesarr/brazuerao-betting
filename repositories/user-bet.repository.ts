@@ -1,5 +1,6 @@
 import { predictionSchema, userBetPredictionsSchema } from '@/helpers/schemas'
 import { prisma } from '@/lib/prisma'
+import { getGroupDeadline } from '@/repositories/group-season.repository'
 import { getUserGroups } from '@/repositories/user-bet-group.repository'
 import { UserBetDBModel } from '@/types/entities'
 
@@ -95,14 +96,20 @@ export const updateGroupIdForDefaultUserBet = async (
   try {
     const existingBets = await fetchUserBets(userId, season)
     const defaultUserBet = existingBets.find((bet) => !bet.groupId)
+    if (!defaultUserBet) throw new Error('No default bet to assign.')
+
+    // A bet in this group already exists: it wins and the default is dropped
+    // (same rule as saving a group bet). Moving the default would duplicate
+    // (userId, groupId, season), which the unique index rejects.
+    const groupBet = existingBets.find((bet) => bet.groupId === groupId)
+    if (groupBet) {
+      await prisma.bet.delete({ where: { id: defaultUserBet.id } })
+      return parseBetPredictions([groupBet])
+    }
 
     const updatedBet = await prisma.bet.update({
-      where: {
-        id: defaultUserBet?.id,
-      },
-      data: {
-        groupId,
-      },
+      where: { id: defaultUserBet.id },
+      data: { groupId },
     })
 
     return parseBetPredictions([updatedBet])
@@ -158,7 +165,7 @@ const handleGroupBet = async (
   validatedData: { predictions: string[]; season: number },
   existingBets: UserBetDBModel[]
 ): Promise<UserBetDBModel> => {
-  await validateGroupDeadline(groupId)
+  await validateGroupDeadline(groupId, validatedData.season)
 
   const existingBet = existingBets.find((bet) => bet.groupId === groupId)
 
@@ -174,11 +181,8 @@ const handleGroupBet = async (
   return createBet(userId, groupId, validatedData)
 }
 
-const validateGroupDeadline = async (groupId: string) => {
-  const { deadlineAt } = await prisma.betGroup.findFirstOrThrow({
-    where: { id: groupId },
-    select: { deadlineAt: true },
-  })
+const validateGroupDeadline = async (groupId: string, season: number) => {
+  const deadlineAt = await getGroupDeadline(groupId, season)
 
   if (deadlineAt.getTime() <= new Date().getTime()) {
     throw new Error('Deadline date expired.')
@@ -212,39 +216,39 @@ const updateAndCreateNonExpiredBets = async (
   }
 
   const defaultBet = existingBets.find((bet) => !bet.groupId)
-  if (defaultBet) {
-    await prisma.bet.delete({ where: { id: defaultBet.id } })
-  }
 
-  const groupsWithBet = existingBets
-    .filter((bet) => bet.groupId && nonExpiredGroupIds.includes(bet.groupId))
-    .map((bet) => bet.id)
-
-  const groupsWithoutBet = nonExpiredGroupIds.filter(
-    (groupId) => !groupsWithBet.includes(groupId)
+  const betsToUpdate = existingBets.filter(
+    (bet) => bet.groupId && nonExpiredGroupIds.includes(bet.groupId)
+  )
+  const groupIdsWithBet = new Set(betsToUpdate.map((bet) => bet.groupId))
+  const groupIdsWithoutBet = nonExpiredGroupIds.filter(
+    (groupId) => !groupIdsWithBet.has(groupId)
   )
 
-  const [updatedBets, createdBets] = await Promise.all([
-    prisma.bet.updateManyAndReturn({
-      where: { id: { in: groupsWithBet } },
+  // One transaction: if anything fails, the default bet is not lost.
+  return prisma.$transaction(async (tx) => {
+    if (defaultBet) {
+      await tx.bet.delete({ where: { id: defaultBet.id } })
+    }
+
+    const updatedBets = await tx.bet.updateManyAndReturn({
+      where: { id: { in: betsToUpdate.map((bet) => bet.id) } },
       data: {
         predictions,
         updatedAt: new Date(),
       },
-    }),
-    prisma.bet.createManyAndReturn({
-      data: groupsWithoutBet.map((groupId) => {
-        return {
-          userId,
-          groupId,
-          season,
-          predictions,
-        }
-      }),
-    }),
-  ])
+    })
+    const createdBets = await tx.bet.createManyAndReturn({
+      data: groupIdsWithoutBet.map((groupId) => ({
+        userId,
+        groupId,
+        season,
+        predictions,
+      })),
+    })
 
-  return [...updatedBets, ...createdBets]
+    return [...updatedBets, ...createdBets]
+  })
 }
 
 const parseBetPredictions = (bets: UserBetDBModel[]): UserBetDBModel[] => {

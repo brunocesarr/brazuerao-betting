@@ -1,5 +1,10 @@
 import { authOptions } from '@/lib/auth'
 import {
+  getWritableSeasonYear,
+  resolveSeasonYear,
+  SeasonClosedError,
+} from '@/lib/season'
+import {
   createUserBet,
   existsUser,
   getUserBets,
@@ -18,11 +23,7 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url)
-    let season = new Date().getFullYear()
-    const seasonParam = searchParams.get('season')
-    if (seasonParam != null) {
-      season = parseInt(seasonParam)
-    }
+    const season = await resolveSeasonYear(searchParams.get('season'))
 
     const existingUser = await existsUser({ id: session.user.id })
     if (!existingUser) {
@@ -49,7 +50,9 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json()
-    const { predictions, season, groupId } = body
+    const { predictions, groupId } = body
+    // Writes always target the active season; the client does not choose it.
+    const season = await getWritableSeasonYear()
 
     const existingUser = await existsUser({ id: session.user.id })
     if (!existingUser) {
@@ -65,6 +68,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ bet })
   } catch (error) {
     console.error('Erro ao salvar aposta:', error)
+    if (error instanceof SeasonClosedError) {
+      return NextResponse.json(
+        { error: 'A temporada está encerrada para apostas' },
+        { status: 409 }
+      )
+    }
     return NextResponse.json(
       { error: 'Falha ao salvar aposta' },
       { status: 500 }
@@ -81,7 +90,8 @@ export async function PATCH(request: NextRequest) {
     }
 
     const body = await request.json()
-    const { season, groupId } = body
+    const { groupId } = body
+    const season = await getWritableSeasonYear()
 
     const existingUser = await existsUser({ id: session.user.id })
     if (!existingUser) {
@@ -96,6 +106,12 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ bet })
   } catch (error) {
     console.error('Erro ao atualizar a aposta:', error)
+    if (error instanceof SeasonClosedError) {
+      return NextResponse.json(
+        { error: 'A temporada está encerrada para apostas' },
+        { status: 409 }
+      )
+    }
     return NextResponse.json(
       { error: 'Falha ao atualizar a aposta' },
       { status: 500 }

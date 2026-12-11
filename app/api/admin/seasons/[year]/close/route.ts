@@ -1,0 +1,57 @@
+import { rejectUnlessAuthorized } from '@/lib/admin-auth'
+import { closeSeason } from '@/lib/season-lifecycle'
+import { NextResponse } from 'next/server'
+import { z } from 'zod'
+
+// Closing and rollover score every group; allow more than the default.
+export const maxDuration = 60
+
+const bodySchema = z
+  .object({
+    force: z.boolean().optional(),
+    // Optional hand-supplied final table (e.g. when the live source no
+    // longer shows the season).
+    standings: z
+      .array(
+        z.object({
+          position: z.number().int().positive(),
+          played: z.number().int().nonnegative(),
+          name: z.string().min(1),
+          shield: z.string().optional(),
+        })
+      )
+      .optional(),
+  })
+  .strict()
+
+/** Manual override: freeze a season now. */
+export async function POST(
+  request: Request,
+  { params }: { params: Promise<{ year: string }> }
+) {
+  const rejected = rejectUnlessAuthorized(request)
+  if (rejected) return rejected
+
+  const year = parseInt((await params).year)
+  if (!Number.isInteger(year)) {
+    return NextResponse.json({ error: 'Invalid year' }, { status: 400 })
+  }
+
+  const body = bodySchema.safeParse(await request.json().catch(() => ({})))
+  if (!body.success) {
+    return NextResponse.json(
+      { error: 'Invalid body', details: body.error.issues },
+      { status: 400 }
+    )
+  }
+
+  try {
+    return NextResponse.json(await closeSeason(year, body.data))
+  } catch (error) {
+    console.error('[admin] close season failed:', error)
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: 409 }
+    )
+  }
+}

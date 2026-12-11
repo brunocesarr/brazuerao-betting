@@ -21,6 +21,44 @@ export interface SeasonAPIResponse {
 }
 
 /**
+ * Active betting season from the Brazuerao API
+ */
+export interface ActiveSeasonAPIResponse {
+  year: number
+  status: 'UPCOMING' | 'OPEN' | 'LOCKED' | 'FINISHED'
+  betsCloseAt: string
+}
+
+/**
+ * Season row from the seasons list endpoint
+ */
+export interface SeasonSummaryAPIResponse {
+  year: number
+  status: ActiveSeasonAPIResponse['status']
+  betsCloseAt: string
+  closedAt: string | null
+}
+
+/**
+ * One season of a group's history
+ */
+export interface GroupHistoryEntryAPIResponse {
+  year: number
+  seasonStatus: ActiveSeasonAPIResponse['status']
+  closed: boolean
+  deadlineAt: string
+  participants: number
+  winners: { userId: string; username: string; totalScore: number }[]
+  me: { position: number; totalScore: number } | null
+}
+
+export interface GroupHistoryAPIResponse {
+  groupId: string
+  name: string
+  seasons: GroupHistoryEntryAPIResponse[]
+}
+
+/**
  * Wrapper for seasons endpoint response
  */
 export interface SeasonsAPIResponse {

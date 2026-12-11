@@ -1,0 +1,216 @@
+import { prisma } from '@/lib/prisma'
+import { getActiveSeasonYear } from '@/lib/season'
+import { getAllBetRulesByGroupId } from '@/repositories/rules.repository'
+import { BetRuleDBModel } from '@/types/entities'
+import { GroupSeason, Prisma } from '@prisma/client'
+
+type Tx = Prisma.TransactionClient | typeof prisma
+
+/**
+ * Copies the rules a group is linked to into a JSON-serializable snapshot,
+ * so later edits to ScoringRule rows never change a season already played.
+ */
+export const buildRulesSnapshot = async (
+  groupId: string,
+  client: Tx = prisma
+): Promise<Prisma.InputJsonValue> => {
+  const links = await client.scoringRuleBetGroup.findMany({
+    where: { groupId },
+    include: { scoringRule: true },
+  })
+
+  return links
+    .map(({ scoringRule: r }) => ({
+      id: r.id,
+      ruleType: r.ruleType,
+      description: r.description,
+      points: r.points,
+      priority: r.priority,
+      ranges: parseRanges(r.ranges),
+      isActive: r.isActive,
+      createdAt: r.createdAt.toISOString(),
+    }))
+    .sort((a, b) => a.priority - b.priority)
+}
+
+/**
+ * Creates the group's entry for a season if missing. Idempotent: an existing
+ * entry is returned untouched (deadline and snapshot are never overwritten).
+ */
+export const ensureGroupSeason = async (
+  groupId: string,
+  year: number,
+  deadlineAt: Date,
+  client: Tx = prisma
+): Promise<GroupSeason> => {
+  const existing = await client.groupSeason.findUnique({
+    where: { groupId_year: { groupId, year } },
+  })
+  if (existing) return existing
+
+  return client.groupSeason.create({
+    data: {
+      groupId,
+      year,
+      deadlineAt,
+      rulesSnapshot: await buildRulesSnapshot(groupId, client),
+    },
+  })
+}
+
+export const getGroupSeason = async (groupId: string, year: number) =>
+  prisma.groupSeason.findUnique({
+    where: { groupId_year: { groupId, year } },
+  })
+
+/**
+ * Deadlines per group for a season. Groups without an entry are absent from
+ * the map; callers fall back to the legacy BetGroup.deadlineAt.
+ */
+export const getDeadlinesByGroup = async (
+  groupIds: string[],
+  year?: number
+): Promise<Map<string, Date>> => {
+  const season = year ?? (await getActiveSeasonYear())
+  const rows = await prisma.groupSeason.findMany({
+    where: { year: season, groupId: { in: groupIds } },
+    select: { groupId: true, deadlineAt: true },
+  })
+  return new Map(rows.map((row) => [row.groupId, row.deadlineAt]))
+}
+
+/** Deadline for one group in a season, with legacy fallback. */
+export const getGroupDeadline = async (
+  groupId: string,
+  year: number
+): Promise<Date> => {
+  const groupSeason = await getGroupSeason(groupId, year)
+  if (groupSeason) return groupSeason.deadlineAt
+
+  const group = await prisma.betGroup.findFirstOrThrow({
+    where: { id: groupId },
+    select: { deadlineAt: true },
+  })
+  return group.deadlineAt
+}
+
+/**
+ * Rules used to score a group in a season: the frozen snapshot when it
+ * exists, otherwise the live rule links (legacy groups without an entry).
+ */
+export const getGroupSeasonRules = async (
+  groupId: string,
+  year: number
+): Promise<BetRuleDBModel[]> => {
+  const groupSeason = await getGroupSeason(groupId, year)
+
+  if (!groupSeason) return getAllBetRulesByGroupId(groupId)
+
+  const snapshot = groupSeason.rulesSnapshot as unknown as Array<
+    Omit<BetRuleDBModel, 'createdAt'> & { createdAt: string }
+  >
+
+  return snapshot.map((rule) => ({
+    ...rule,
+    // Backfilled rows may carry ranges as a JSON-encoded string (see seed).
+    ranges: parseRanges(rule.ranges as Prisma.JsonValue | null),
+    createdAt: new Date(rule.createdAt),
+  }))
+}
+
+/**
+ * Frozen ranking for a closed group-season, in original display order.
+ * Returns null while the season is still open (caller computes live).
+ */
+export const getFrozenLeaderboard = async (groupId: string, year: number) => {
+  const groupSeason = await prisma.groupSeason.findUnique({
+    where: { groupId_year: { groupId, year } },
+    include: { results: { orderBy: { sortOrder: 'asc' } } },
+  })
+  if (!groupSeason?.closedAt) return null
+
+  return groupSeason.results.map((result) => ({
+    userId: result.userId,
+    username: result.username,
+    groupId,
+    predictions: result.predictions as string[],
+    totalScore: result.totalScore,
+    score: result.score as { ruleId: string; score: number; teams: string[] }[],
+    position: result.position,
+  }))
+}
+
+export interface GroupHistoryEntry {
+  year: number
+  seasonStatus: string
+  /** True once the season is frozen; rankings come from saved results. */
+  closed: boolean
+  deadlineAt: Date
+  participants: number
+  /** Everyone tied for first place (empty until the season is closed). */
+  winners: { userId: string; username: string; totalScore: number }[]
+  /** The viewer's own result, when they took part in a closed season. */
+  me: { position: number; totalScore: number } | null
+}
+
+/**
+ * One entry per season the group took part in, newest first. Open seasons
+ * only report participation; rankings exist once a season is closed.
+ */
+export const getGroupHistory = async (
+  groupId: string,
+  viewerId?: string | null
+): Promise<GroupHistoryEntry[]> => {
+  const [groupSeasons, betCounts] = await Promise.all([
+    prisma.groupSeason.findMany({
+      where: { groupId },
+      orderBy: { year: 'desc' },
+      include: {
+        season: { select: { status: true } },
+        results: {
+          orderBy: { sortOrder: 'asc' },
+          select: {
+            userId: true,
+            username: true,
+            position: true,
+            totalScore: true,
+          },
+        },
+      },
+    }),
+    prisma.bet.groupBy({
+      by: ['season'],
+      where: { groupId },
+      _count: { _all: true },
+    }),
+  ])
+  const betsByYear = new Map(betCounts.map((c) => [c.season, c._count._all]))
+
+  return groupSeasons.map((gs) => {
+    const closed = gs.closedAt !== null
+    const mine = viewerId
+      ? gs.results.find((r) => r.userId === viewerId)
+      : undefined
+
+    return {
+      year: gs.year,
+      seasonStatus: gs.season.status,
+      closed,
+      deadlineAt: gs.deadlineAt,
+      participants: closed ? gs.results.length : (betsByYear.get(gs.year) ?? 0),
+      winners: gs.results
+        .filter((r) => r.position === 1)
+        .map(({ userId, username, totalScore }) => ({
+          userId,
+          username,
+          totalScore,
+        })),
+      me: mine
+        ? { position: mine.position, totalScore: mine.totalScore }
+        : null,
+    }
+  })
+}
+
+const parseRanges = (ranges: Prisma.JsonValue | null) =>
+  typeof ranges === 'string' ? JSON.parse(ranges) : (ranges ?? undefined)

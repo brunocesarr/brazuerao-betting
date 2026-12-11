@@ -1,21 +1,45 @@
 import { prisma } from '@/lib/prisma'
+import { getActiveSeasonYear } from '@/lib/season'
+import {
+  ensureGroupSeason,
+  getDeadlinesByGroup,
+} from '@/repositories/group-season.repository'
 import { UserBetGroup } from '@/types/domain'
 
 // MARK: - Groups
+/**
+ * Replaces each group's deadline with the one set for the active season
+ * (GroupSeason). Groups without an entry keep the legacy BetGroup value.
+ */
+const withSeasonDeadlines = async <
+  T extends { groupId: string; deadlineAt: Date },
+>(
+  groups: T[]
+): Promise<T[]> => {
+  if (groups.length === 0) return groups
+  const deadlines = await getDeadlinesByGroup(groups.map((g) => g.groupId))
+  return groups.map((g) => ({
+    ...g,
+    deadlineAt: deadlines.get(g.groupId) ?? g.deadlineAt,
+  }))
+}
+
 export const getAllGroups = async (): Promise<UserBetGroup[]> => {
   try {
     const groups = await prisma.betGroup.findMany()
 
-    return groups.map((group) => {
-      return {
-        groupId: group.id,
-        name: group.name,
-        challenge: group.challenge,
-        isPrivate: group.isPrivate,
-        deadlineAt: group.deadlineAt,
-        allowPublicViewing: group.allowPublicViewing,
-      }
-    })
+    return withSeasonDeadlines(
+      groups.map((group) => {
+        return {
+          groupId: group.id,
+          name: group.name,
+          challenge: group.challenge,
+          isPrivate: group.isPrivate,
+          deadlineAt: group.deadlineAt,
+          allowPublicViewing: group.allowPublicViewing,
+        }
+      })
+    )
   } catch (error) {
     console.error('Get public groups error:', error)
     throw error
@@ -42,7 +66,7 @@ export const getUserGroups = async (
       },
     })
 
-    return userGroupRelations
+    const result = userGroupRelations
       .map((relation) => {
         const group = groups.find((group) => group.id === relation.groupId)
         if (!group) return null
@@ -59,6 +83,8 @@ export const getUserGroups = async (
         }
       })
       .filter((userGroup) => userGroup != null)
+
+    return withSeasonDeadlines(result)
   } catch (error) {
     console.error('Get user groups error:', error)
     throw error
@@ -74,19 +100,21 @@ export const getAllPublicUserGroups = async (): Promise<UserBetGroup[]> => {
       },
     })
 
-    return groups.map((group) => {
-      return {
-        groupId: group.id,
-        name: group.name,
-        challenge: group.challenge,
-        isPrivate: group.isPrivate,
-        deadlineAt: group.deadlineAt,
-        allowPublicViewing: group.allowPublicViewing,
-        userId: '',
-        roleGroupId: '',
-        requestStatusId: '',
-      }
-    })
+    return withSeasonDeadlines(
+      groups.map((group) => {
+        return {
+          groupId: group.id,
+          name: group.name,
+          challenge: group.challenge,
+          isPrivate: group.isPrivate,
+          deadlineAt: group.deadlineAt,
+          allowPublicViewing: group.allowPublicViewing,
+          userId: '',
+          roleGroupId: '',
+          requestStatusId: '',
+        }
+      })
+    )
   } catch (error) {
     console.error('Get all public user groups error:', error)
     throw error
@@ -119,26 +147,46 @@ export const updateBetGroup = async (
       throw new Error('Insufficient role')
     }
 
-    const updatedBetGroup = await prisma.betGroup.update({
-      where: {
-        id: userGroupRelation.groupId,
-      },
-      data: {
-        name,
-        challenge,
-        deadlineAt,
-        isPrivate,
-        allowPublicViewing,
-        updatedAt: new Date(),
-      },
-    })
+    const year = await getActiveSeasonYear()
+
+    // Dual-write: the legacy BetGroup.deadlineAt stays in sync until the
+    // column is retired; GroupSeason is the source of truth.
+    const [updatedBetGroup, effectiveDeadline] = await prisma.$transaction(
+      async (tx) => {
+        const groupId = userGroupRelation.groupId
+        const current = await ensureGroupSeason(groupId, year, deadlineAt, tx)
+        // A closed season's results are frozen, so its deadline is history:
+        // the other fields still save, the deadline is left as it was.
+        const deadlineOpen = current.closedAt === null
+
+        const group = await tx.betGroup.update({
+          where: { id: groupId },
+          data: {
+            name,
+            challenge,
+            ...(deadlineOpen ? { deadlineAt } : {}),
+            isPrivate,
+            allowPublicViewing,
+            updatedAt: new Date(),
+          },
+        })
+
+        if (!deadlineOpen) return [group, current.deadlineAt] as const
+
+        const groupSeason = await tx.groupSeason.update({
+          where: { groupId_year: { groupId, year } },
+          data: { deadlineAt },
+        })
+        return [group, groupSeason.deadlineAt] as const
+      }
+    )
 
     return {
       groupId: updatedBetGroup.id,
       name: updatedBetGroup.name,
       challenge: updatedBetGroup.challenge,
       isPrivate: updatedBetGroup.isPrivate,
-      deadlineAt: updatedBetGroup.deadlineAt,
+      deadlineAt: effectiveDeadline,
       allowPublicViewing: updatedBetGroup.allowPublicViewing,
       userId: userGroupRelation.userId,
       roleGroupId: userGroupRelation.roleGroupId,
@@ -177,7 +225,7 @@ export const createNewBetGroup = async (
         where: { status: 'APPROVED' },
       }),
     ])
-    Promise.all(
+    await Promise.all(
       rules.map((rule) =>
         prisma.scoringRuleBetGroup.create({
           data: {
@@ -186,6 +234,13 @@ export const createNewBetGroup = async (
           },
         })
       )
+    )
+
+    // Rules are linked first so the snapshot captures them.
+    await ensureGroupSeason(
+      newGroup.id,
+      await getActiveSeasonYear(),
+      deadlineAt
     )
 
     const userBetGroup = await prisma.userBetGroup.create({

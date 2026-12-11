@@ -4,6 +4,9 @@ import { withAPIErrorHandling } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
 import {
+  ActiveSeasonAPIResponse,
+  GroupHistoryAPIResponse,
+  SeasonSummaryAPIResponse,
   TeamPositionAPIResponse,
   UserBetAPIResponse,
   UserScoreAPIResponse,
@@ -45,11 +48,46 @@ function mapTeamPositionDataGE(
 /**
  * Fetches current user's score from the Brazuerão API
  */
-async function getIndividualUserScore(): Promise<UserScoreAPIResponse[]> {
+async function getIndividualUserScore(
+  season?: number
+): Promise<UserScoreAPIResponse[]> {
   return withAPIErrorHandling(async () => {
-    const { data } = await appBrazuerao.get('/score')
+    const { data } = await appBrazuerao.get('/score', { params: { season } })
     return data
   }, `${API_SOURCE}/score`)
+}
+
+/**
+ * Fetches the active betting season (year, status, bets deadline)
+ */
+async function getActiveSeason(): Promise<ActiveSeasonAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get('/seasons/active')
+    return data as ActiveSeasonAPIResponse
+  }, `${API_SOURCE}/seasons/active`)
+}
+
+/**
+ * Fetches every season the site has run (for season selectors)
+ */
+async function getSeasons(): Promise<SeasonSummaryAPIResponse[]> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get('/seasons/list')
+    // An older API without this endpoint answers with something else.
+    return (data?.seasons ?? []) as SeasonSummaryAPIResponse[]
+  }, `${API_SOURCE}/seasons/list`)
+}
+
+/**
+ * Fetches a group's season-by-season history
+ */
+async function getGroupHistory(
+  groupId: string
+): Promise<GroupHistoryAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(`/groups/${groupId}/history`)
+    return data as GroupHistoryAPIResponse
+  }, `${API_SOURCE}/groups/${groupId}/history`)
 }
 
 /**
@@ -135,7 +173,6 @@ async function saveUserBet(predictions: string[], groupId: string | null) {
     const { data } = await appBrazuerao.post('/bets', {
       groupId,
       predictions,
-      season: new Date().getFullYear(),
     })
     return data?.bet as UserBetAPIResponse
   }, `${API_SOURCE}/bets`)
@@ -148,7 +185,6 @@ async function updateGroupIdForUserBet(groupId: string | null) {
   return withAPIErrorHandling(async () => {
     const { data } = await appBrazuerao.patch('/bets', {
       groupId,
-      season: new Date().getFullYear(),
     })
     return data?.bet as UserBetAPIResponse
   }, `${API_SOURCE}/bets`)
@@ -247,9 +283,11 @@ function updateDefaultRequestStatus(requestStatus: RequestStatus[]) {
 /**
  * Fetches current groups for leaderboard from the Brazuerão API
  */
-async function getLeaderboardGroups(): Promise<UserBetGroup[]> {
+async function getLeaderboardGroups(season?: number): Promise<UserBetGroup[]> {
   return withAPIErrorHandling(async () => {
-    const { data } = await appBrazuerao.get('/leaderboard')
+    const { data } = await appBrazuerao.get('/leaderboard', {
+      params: { season },
+    })
     return data.groups
   }, `${API_SOURCE}/groups`)
 }
@@ -258,15 +296,19 @@ async function getLeaderboardGroups(): Promise<UserBetGroup[]> {
  * Fetches current groups for leaderboard from the Brazuerão API
  */
 async function getScoreForLeaderboardGroup(
-  groupId: string
+  groupId: string,
+  season?: number
 ): Promise<LeaderboardEntry[]> {
   return withAPIErrorHandling(async () => {
-    const { data } = await appBrazuerao.get(`/leaderboard/${groupId}`)
+    const { data } = await appBrazuerao.get(`/leaderboard/${groupId}`, {
+      params: { season },
+    })
     return data
   }, `${API_SOURCE}/leaderboard/${groupId}`)
 }
 
 export {
+  getActiveSeason,
   getAllBetGroups,
   getAllBetRules,
   getAllGroupRoles,
@@ -274,9 +316,11 @@ export {
   getBetByUserId,
   getBrazilianLeague,
   getBrazilianLeagueByGloboEsporte,
+  getGroupHistory,
   getIndividualUserScore,
   getLeaderboardGroups,
   getScoreForLeaderboardGroup,
+  getSeasons,
   saveUserBet,
   updateGroupIdForUserBet,
 }

@@ -1,9 +1,10 @@
 import { authOptions } from '@/lib/auth'
+import { resolveSeasonYear } from '@/lib/season'
 import { existsUser, getUserScore } from '@/repositories/brazuerao.repository'
 import { getServerSession } from 'next-auth'
 import { NextResponse } from 'next/server'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const session = await getServerSession(authOptions)
     if (!session?.user) {
@@ -15,7 +16,9 @@ export async function GET() {
       throw new Error('Usuário não encontrado')
     }
 
-    const scores = await getUserScore(session.user.id)
+    const { searchParams } = new URL(request.url)
+    const season = await resolveSeasonYear(searchParams.get('season'))
+    const scores = await getUserScore(session.user.id, season)
     return NextResponse.json(scores)
   } catch (error) {
     console.error('Erro ao buscar classificação:', error)

@@ -1,15 +1,18 @@
 import { predictionSchema } from '@/helpers/schemas'
 import { prisma } from '@/lib/prisma'
+import { getActiveSeasonYear } from '@/lib/season'
+import { getStandings } from '@/lib/standings'
+import {
+  getFrozenLeaderboard,
+  getGroupSeasonRules,
+} from '@/repositories/group-season.repository'
 import {
   getAllRequestStatus,
   getCurrentRequestsByGroupId,
   updateRequestStatus,
 } from '@/repositories/request-status.repository'
 import { getAllGroupRoles } from '@/repositories/roles-repository'
-import {
-  getAllBetRules,
-  getAllBetRulesByGroupId,
-} from '@/repositories/rules.repository'
+import { getAllBetRules } from '@/repositories/rules.repository'
 import {
   createNewBetGroup,
   deleteBetGroup,
@@ -28,40 +31,57 @@ import {
   existsUser,
   getUserById,
 } from '@/repositories/user.repository'
-import { getBrazilianLeagueByGloboEsporte } from '@/services/brazuerao.service'
 import { calculateScore } from '@/services/scoring.service'
-import { ScoreEntryAPIResponse } from '@/types/api'
+import { ScoreEntryAPIResponse, TeamPositionAPIResponse } from '@/types/api'
 
 // MARK: - Score
 const getUserScore = async (
-  userId: string
+  userId: string,
+  season?: number
 ): Promise<{ groupId: string | null; score: ScoreEntryAPIResponse[] }[]> => {
   try {
-    const userBets = await getUserBets(userId)
+    const year = season ?? (await getActiveSeasonYear())
+    const userBets = await getUserBets(userId, year)
 
-    if (!userBets) {
-      throw new Error('Empty user bets.')
-    }
+    // No bets that season: nothing to score, and no table needed (a season
+    // with no table available would otherwise fail the whole request).
+    if (userBets.length === 0) return []
 
     const [brazilianLeague, rules] = await Promise.all([
-      getBrazilianLeagueByGloboEsporte(),
+      getStandings(year),
       getAllBetRules(),
     ])
 
-    return userBets.map((userBet) => {
-      const predictions = predictionSchema.parse(userBet.predictions)
-      return {
-        groupId: userBet.groupId,
-        score: calculateScore(predictions, rules, brazilianLeague),
-      }
-    })
+    return await Promise.all(
+      userBets.map(async (userBet) => {
+        const predictions = predictionSchema.parse(userBet.predictions)
+        // Score with the rules frozen for that group and year, so a season
+        // already played never changes when global rules are edited.
+        const betRules = userBet.groupId
+          ? await getGroupSeasonRules(userBet.groupId, year)
+          : rules
+        return {
+          groupId: userBet.groupId,
+          score: calculateScore(predictions, betRules, brazilianLeague),
+        }
+      })
+    )
   } catch (error) {
     console.error('Get user score error:', error)
     throw error
   }
 }
 
-const getLeaderboard = async (groupId: string, season: number) => {
+/**
+ * Scores a group's bets for a season against a league table. Pass `standings`
+ * to score against a fixed table (used when closing a season); otherwise the
+ * table is resolved for the season.
+ */
+const computeLeaderboard = async (
+  groupId: string,
+  season: number,
+  standings?: TeamPositionAPIResponse[]
+) => {
   try {
     const userBets = await getUserBetsByGroupId(groupId, season)
 
@@ -70,8 +90,8 @@ const getLeaderboard = async (groupId: string, season: number) => {
     }
 
     const [brazilianLeague, rules, userInfos] = await Promise.all([
-      getBrazilianLeagueByGloboEsporte(),
-      getAllBetRulesByGroupId(groupId),
+      standings ?? getStandings(season),
+      getGroupSeasonRules(groupId, season),
       prisma.user.findMany({
         where: { id: { in: userBets.map((userBet) => userBet.userId) } },
       }),
@@ -152,7 +172,18 @@ const getLeaderboard = async (groupId: string, season: number) => {
   }
 }
 
+/**
+ * Group ranking for a season. Closed seasons return the frozen results;
+ * open ones are computed live.
+ */
+const getLeaderboard = async (groupId: string, season: number) => {
+  const frozen = await getFrozenLeaderboard(groupId, season)
+  if (frozen) return frozen
+  return computeLeaderboard(groupId, season)
+}
+
 export {
+  computeLeaderboard,
   createNewBetGroup,
   createUser,
   createUserBet,
