@@ -40,7 +40,7 @@
     "jspdf": "^4.1.0",
     "jspdf-autotable": "^5.0.7",
     "lucide-react": "^1.70.0",
-    "next": "16.4.5",
+    "next": "16.5.1",
     "next-auth": "^4.24.13",
     "nodemailer": "^10.4.0",
     "react": "19.3.1",
@@ -52,9 +52,8 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@next/eslint-plugin-next": "^16.4.5",
+    "@next/eslint-plugin-next": "^16.5.1",
     "@tailwindcss/postcss": "^4.1.18",
-    "@types/bcryptjs": "^3.0.0",
     "@types/crypto-js": "^4.2.2",
     "@types/node": "^25.2.0",
     "@types/nodemailer": "^8.0.2",
@@ -62,14 +61,14 @@
     "@types/react-dom": "^19",
     "autoprefixer": "^10.4.24",
     "eslint": "^9.39.2",
-    "eslint-config-next": "16.4.5",
+    "eslint-config-next": "16.5.1",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.0.1",
     "postcss": "^8.5.6",
     "prettier": "^3.8.1",
     "prettier-plugin-organize-imports": "^4.3.0",
-    "prettier-plugin-tailwindcss": "^0.7.2",
+    "prettier-plugin-tailwindcss": "^0.8.1",
     "prisma": "^7.3",
     "tailwindcss": "^4.1.18",
     "ts-node": "^10.9.2",
@@ -78,6 +77,9 @@
   "overrides": {
     "next-auth": {
       "nodemailer": "$nodemailer"
+    },
+    "@prisma/config": {
+      "effect": "3.22.6"
     }
   }
 }
