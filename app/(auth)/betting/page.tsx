@@ -51,11 +51,7 @@ export default function BettingPage() {
 
 function BettingContent() {
   const { userBets, userGroups, isLoading: authLoading, saveMyBet } = useAuth()
-  const {
-    season,
-    year: seasonYear,
-    isLoading: seasonLoading,
-  } = useSeason()
+  const { season, year: seasonYear, isLoading: seasonLoading } = useSeason()
   const { showToast } = useToast()
   const { confirm } = useConfirmDialog()
   const params = useSearchParams()

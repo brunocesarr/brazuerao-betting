@@ -4,8 +4,9 @@ import { Button } from '@/components/shared/Button'
 import { DefaultValues, RequestStatusEnum } from '@/constants/constants'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
+import { useSeason } from '@/lib/contexts/SeasonContext'
 import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
-import { useCallback, useEffect, useState, useTransition } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import CreateGroupModal from './CreateGroupModal'
 
 // ============================================================================
@@ -21,11 +22,21 @@ interface MyGroupRequestTableProps {
     >,
     rules: string[]
   ) => void
+  /** Receives the updated group after its bets are closed. */
+  onGroupChange?: (group: UserBetGroup) => void
 }
 
 interface StatusInfo {
   label: string
   className: string
+}
+
+type MemberActionType = 'approve' | 'reject' | 'remove' | 'toggle-admin'
+
+/** Action currently running, and on which member. */
+interface PendingAction {
+  userId: string
+  type: MemberActionType
 }
 
 // ============================================================================
@@ -47,6 +58,71 @@ const STATUS_MAP: Record<RequestStatusEnum, StatusInfo> = {
   },
 }
 
+const MANAGER_ROLES = ['ADMIN', 'ROOT']
+
+const DATE_TIME_FORMAT: Intl.DateTimeFormatOptions = {
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+}
+
+function Spinner({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      className={`${className} animate-spin`}
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+      />
+    </svg>
+  )
+}
+
+/** Spinner + progress label, shown inside the button being processed. */
+function InProgress({ label }: { label: string }) {
+  return (
+    <span className="flex items-center gap-1" role="status" aria-live="polite">
+      <Spinner />
+      {label}
+    </span>
+  )
+}
+
+function LockIcon() {
+  return (
+    <svg
+      className="mr-1 h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+      />
+    </svg>
+  )
+}
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -54,36 +130,83 @@ const STATUS_MAP: Record<RequestStatusEnum, StatusInfo> = {
 export default function MyGroupRequestTable({
   userBetGroup,
   onUpdateGroupInfo,
+  onGroupChange,
 }: MyGroupRequestTableProps) {
   const { confirm } = useConfirmDialog()
-  const { getCurrentRequests, handleCurrentRequest } = useAuth()
+  const {
+    getCurrentRequests,
+    handleCurrentRequest,
+    closeGroupBets,
+    setGroupAdmin,
+  } = useAuth()
+  const { year: seasonYear, season } = useSeason()
 
   const [requests, setRequests] = useState<CurrentRequestBetGroup[]>([])
+  /** First load only; later refreshes keep the table on screen. */
   const [isLoading, setIsLoading] = useState(true)
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(
+    null
+  )
+  const [isClosingBets, setIsClosingBets] = useState(false)
   const [isOpenEditModal, setIsOpenEditModal] = useState(false)
-  const [isPending, startTransition] = useTransition()
+
+  const viewerId = userBetGroup.userId
+  const viewerIsOwner = userBetGroup.isOwner ?? false
+
+  // ============================================================================
+  // DATA
+  // ============================================================================
+
+  /**
+   * Fetch current requests for the group. `silent` refreshes the list
+   * without swapping the table for the loading screen.
+   */
+  const fetchCurrentRequests = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!userBetGroup?.groupId) return
+
+      try {
+        if (!silent) setIsLoading(true)
+        const fetchedRequests = await getCurrentRequests(userBetGroup.groupId)
+        // Never let a failed/odd response put `undefined` in state.
+        setRequests(Array.isArray(fetchedRequests) ? fetchedRequests : [])
+      } catch (error) {
+        console.error('Failed to fetch requests:', error)
+        if (!silent) setRequests([])
+      } finally {
+        if (!silent) setIsLoading(false)
+      }
+    },
+    [userBetGroup?.groupId, getCurrentRequests]
+  )
+
+  /**
+   * Runs a membership change showing progress on the clicked button, then
+   * refreshes the list in place. The state update happens immediately
+   * (not inside a transition), so the spinner renders right away.
+   */
+  const runMemberAction = async (
+    request: CurrentRequestBetGroup,
+    type: MemberActionType,
+    action: () => Promise<unknown>
+  ) => {
+    setPendingAction({ userId: request.userId, type })
+    try {
+      await action()
+      await fetchCurrentRequests({ silent: true })
+    } finally {
+      setPendingAction(null)
+    }
+  }
+
+  const getRejectedStatusId = () =>
+    DefaultValues.requestStatus.find(
+      (status) => status.status === RequestStatusEnum.rejected
+    )?.id
 
   // ============================================================================
   // HANDLERS
   // ============================================================================
-
-  /**
-   * Fetch current requests for the group
-   */
-  const fetchCurrentRequests = useCallback(async () => {
-    if (!userBetGroup?.groupId) return
-
-    try {
-      setIsLoading(true)
-      const fetchedRequests = await getCurrentRequests(userBetGroup.groupId)
-      setRequests(fetchedRequests)
-    } catch (error) {
-      console.error('Failed to fetch requests:', error)
-      setRequests([])
-    } finally {
-      setIsLoading(false)
-    }
-  }, [userBetGroup?.groupId, getCurrentRequests])
 
   /**
    * Handle approve request
@@ -105,19 +228,9 @@ export default function MyGroupRequestTable({
       return
     }
 
-    startTransition(async () => {
-      setIsLoading(true)
-      try {
-        await handleCurrentRequest(
-          request.userId,
-          request.groupId,
-          approvedStatusId
-        )
-        await fetchCurrentRequests()
-      } finally {
-        setIsLoading(false)
-      }
-    })
+    await runMemberAction(request, 'approve', () =>
+      handleCurrentRequest(request.userId, request.groupId, approvedStatusId)
+    )
   }
 
   /**
@@ -134,28 +247,15 @@ export default function MyGroupRequestTable({
 
     if (!rejected) return
 
-    const rejectStatusId = DefaultValues.requestStatus.find(
-      (status) => status.status === RequestStatusEnum.rejected
-    )?.id
-
+    const rejectStatusId = getRejectedStatusId()
     if (!rejectStatusId) {
       console.error('Reject status ID not found')
       return
     }
 
-    startTransition(async () => {
-      setIsLoading(true)
-      try {
-        await handleCurrentRequest(
-          request.userId,
-          request.groupId,
-          rejectStatusId
-        )
-        await fetchCurrentRequests()
-      } finally {
-        setIsLoading(false)
-      }
-    })
+    await runMemberAction(request, 'reject', () =>
+      handleCurrentRequest(request.userId, request.groupId, rejectStatusId)
+    )
   }
 
   /**
@@ -172,28 +272,63 @@ export default function MyGroupRequestTable({
 
     if (!removed) return
 
-    const rejectStatusId = DefaultValues.requestStatus.find(
-      (status) => status.status === RequestStatusEnum.rejected
-    )?.id
-
+    const rejectStatusId = getRejectedStatusId()
     if (!rejectStatusId) {
       console.error('Reject status ID not found')
       return
     }
 
-    startTransition(async () => {
-      setIsLoading(true)
-      try {
-        await handleCurrentRequest(
-          request.userId,
-          request.groupId,
-          rejectStatusId
-        )
-        await fetchCurrentRequests()
-      } finally {
-        setIsLoading(false)
-      }
+    await runMemberAction(request, 'remove', () =>
+      handleCurrentRequest(request.userId, request.groupId, rejectStatusId)
+    )
+  }
+
+  /**
+   * Promote a member to admin or demote an admin (owner only)
+   */
+  const handleToggleAdmin = async (request: CurrentRequestBetGroup) => {
+    const makeAdmin = !isManager(request)
+
+    const confirmed = await confirm({
+      title: makeAdmin ? 'Tornar Administrador' : 'Remover Administrador',
+      message: makeAdmin
+        ? `${request.username} poderá aprovar e remover participantes, editar o grupo e encerrar as apostas. Deseja continuar?`
+        : `${request.username} deixará de administrar o grupo. Deseja continuar?`,
+      confirmText: 'Confirmar',
+      cancelText: 'Cancelar',
+      variant: makeAdmin ? 'info' : 'danger',
     })
+
+    if (!confirmed) return
+
+    await runMemberAction(request, 'toggle-admin', () =>
+      setGroupAdmin(request.groupId, request.userId, makeAdmin)
+    )
+  }
+
+  /**
+   * Close the group's bets for the active season now
+   */
+  const handleCloseBets = async () => {
+    const confirmed = await confirm({
+      title: 'Encerrar Apostas',
+      message: `Encerrar agora as apostas da temporada ${seasonYear} no grupo ${userBetGroup.name}? Ninguém mais poderá criar ou alterar apostas. Para reabrir, edite o prazo do grupo.`,
+      confirmText: 'Encerrar',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+    })
+
+    if (!confirmed) return
+
+    setIsClosingBets(true)
+    try {
+      const updatedGroup = await closeGroupBets(userBetGroup.groupId)
+      if (updatedGroup) {
+        onGroupChange?.({ ...userBetGroup, ...updatedGroup })
+      }
+    } finally {
+      setIsClosingBets(false)
+    }
   }
 
   // ============================================================================
@@ -216,16 +351,37 @@ export default function MyGroupRequestTable({
     return request.requestStatusId === DefaultValues.pendingRequestStatus?.id
   }
 
-  const isRequestAdmin = (request: CurrentRequestBetGroup) => {
-    if (!isRequestApproved(request)) return false
-    return (
-      request.groupId === userBetGroup.groupId &&
-      request.userId === userBetGroup.userId
-    )
-  }
+  const isManager = (request: CurrentRequestBetGroup) =>
+    MANAGER_ROLES.includes((request.role ?? '').toUpperCase())
+
+  const isViewer = (request: CurrentRequestBetGroup) =>
+    request.userId === viewerId
+
+  /** True while `type` runs on this member. */
+  const isRunning = (request: CurrentRequestBetGroup, type: MemberActionType) =>
+    pendingAction?.userId === request.userId && pendingAction.type === type
+
+  /** True while any action runs on this member (row feedback). */
+  const isRowBusy = (request: CurrentRequestBetGroup) =>
+    pendingAction?.userId === request.userId
+
+  /** Admins remove regular members; the owner can also remove admins. */
+  const canRemove = (request: CurrentRequestBetGroup) =>
+    isRequestApproved(request) &&
+    !isViewer(request) &&
+    !request.isCreator &&
+    (viewerIsOwner || !isManager(request))
+
+  /** Only the owner promotes/demotes, never the creator or ROOT. */
+  const canToggleAdmin = (request: CurrentRequestBetGroup) =>
+    viewerIsOwner &&
+    isRequestApproved(request) &&
+    !isViewer(request) &&
+    !request.isCreator &&
+    (request.role ?? '').toUpperCase() !== 'ROOT'
 
   const getStatusBadge = (request: CurrentRequestBetGroup) => {
-    if (isRequestAdmin(request)) {
+    if (isViewer(request)) {
       return <span className="text-sm text-gray-400">—</span>
     }
 
@@ -240,9 +396,27 @@ export default function MyGroupRequestTable({
       <span
         className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${statusInfo.className}`}
       >
-        {statusInfo.label.toUpperCase()}
+        {statusInfo.label?.toUpperCase()}
       </span>
     )
+  }
+
+  const getRoleBadge = (request: CurrentRequestBetGroup) => {
+    if (request.isCreator) {
+      return (
+        <span className="rounded bg-primary-600 px-2 py-0.5 text-xs font-medium text-white">
+          Criador
+        </span>
+      )
+    }
+    if (isManager(request) && isRequestApproved(request)) {
+      return (
+        <span className="rounded bg-primary-300 px-2 py-0.5 text-xs font-medium text-white">
+          Admin
+        </span>
+      )
+    }
+    return null
   }
 
   // ============================================================================
@@ -251,13 +425,10 @@ export default function MyGroupRequestTable({
 
   /**
    * Fetch requests when group changes
-   * Uses startTransition to avoid cascading renders
    */
   useEffect(() => {
     if (userBetGroup?.groupId) {
-      startTransition(() => {
-        fetchCurrentRequests()
-      })
+      fetchCurrentRequests()
     }
   }, [userBetGroup?.groupId, fetchCurrentRequests])
 
@@ -266,38 +437,113 @@ export default function MyGroupRequestTable({
   // ============================================================================
 
   const pendingRequests = requests.filter(isRequestPending)
-  const isDeadlinePassed =
-    new Date(userBetGroup.deadlineAt).getTime() <= new Date().getTime()
+  const deadline = new Date(userBetGroup.deadlineAt)
+  const isDeadlinePassed = deadline.getTime() <= Date.now()
+  // The server only closes bets while the active season takes bets
+  // (OPEN/LOCKED); FINISHED or UPCOMING would answer 409.
+  const isSeasonNotWritable =
+    season?.status === 'FINISHED' || season?.status === 'UPCOMING'
+  const canCloseBets = !isDeadlinePassed && !isSeasonNotWritable
+  const isBusy = pendingAction !== null || isClosingBets
+
+  const betsStatusMessage = () => {
+    if (season?.status === 'FINISHED') {
+      return `A temporada ${seasonYear} foi encerrada.`
+    }
+    if (season?.status === 'UPCOMING') {
+      return `As apostas da temporada ${seasonYear} ainda não foram abertas.`
+    }
+    if (isDeadlinePassed) {
+      return `Apostas da temporada ${seasonYear} encerradas em ${deadline.toLocaleDateString('pt-BR', DATE_TIME_FORMAT)}. Para reabrir, edite o prazo do grupo.`
+    }
+    return `Aceitando apostas da temporada ${seasonYear} até ${deadline.toLocaleDateString('pt-BR', DATE_TIME_FORMAT)}.`
+  }
+
+  // ============================================================================
+  // RENDER - HEADER (always visible, also when there are no requests)
+  // ============================================================================
+
+  const renderHeader = () => (
+    <div>
+      <div className="flex flex-col justify-between gap-2 md:flex-row">
+        <div>
+          <h2 className="text-lg font-semibold text-gray-900">
+            Grupo: {userBetGroup.name.toUpperCase()}
+          </h2>
+          <p className="text-xs font-thin text-gray-900">
+            {betsStatusMessage()}
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 md:flex-row md:items-start">
+          <Button
+            className="text-xs font-medium"
+            type="button"
+            variant="danger"
+            onClick={handleCloseBets}
+            disabled={!canCloseBets || isBusy}
+            title={
+              canCloseBets
+                ? `Encerrar agora as apostas da temporada ${seasonYear}`
+                : 'As apostas deste grupo já estão encerradas'
+            }
+          >
+            {isClosingBets ? (
+              <InProgress label="Encerrando..." />
+            ) : canCloseBets ? (
+              'Encerrar apostas'
+            ) : (
+              <>
+                <LockIcon />
+                Apostas encerradas
+              </>
+            )}
+          </Button>
+          <Button
+            className="text-xs font-medium"
+            type="button"
+            variant="primary"
+            onClick={() => setIsOpenEditModal(true)}
+            disabled={isBusy}
+          >
+            Editar
+          </Button>
+        </div>
+      </div>
+      <p className="mt-1 text-sm font-thin text-gray-600">
+        Aceite ou rejeite participantes para o seu grupo. Você pode também
+        remover, caso precise.
+        {viewerIsOwner &&
+          ' Como criador, você também pode promover participantes a administradores.'}
+      </p>
+      {pendingRequests.length > 0 && (
+        <p className="mt-2 text-sm text-yellow-600">
+          {pendingRequests.length} solicitação(ões) pendente(s)
+        </p>
+      )}
+    </div>
+  )
+
+  const editModal = (
+    <CreateGroupModal
+      rules={[]}
+      isOpen={isOpenEditModal}
+      mode="edit"
+      onClose={() => setIsOpenEditModal(false)}
+      existingGroup={userBetGroup}
+      onSubmit={onUpdateGroupInfo}
+    />
+  )
 
   // ============================================================================
   // RENDER - LOADING STATE
   // ============================================================================
 
-  if ((isLoading && requests.length === 0) || isLoading) {
+  if (isLoading) {
     return (
       <div className="rounded-lg bg-white p-8 shadow">
         <div className="flex items-center justify-center">
           <div className="flex flex-col items-center gap-3">
-            <svg
-              className="h-10 w-10 animate-spin text-primary-600"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 24 24"
-            >
-              <circle
-                className="opacity-25"
-                cx="12"
-                cy="12"
-                r="10"
-                stroke="currentColor"
-                strokeWidth="4"
-              />
-              <path
-                className="opacity-75"
-                fill="currentColor"
-                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-              />
-            </svg>
+            <Spinner className="h-10 w-10 text-primary-600" />
             <p className="text-sm text-gray-600">Carregando solicitações...</p>
           </div>
         </div>
@@ -309,17 +555,11 @@ export default function MyGroupRequestTable({
   // RENDER - EMPTY STATE
   // ============================================================================
 
-  if (!isLoading && requests.length === 0) {
+  if (requests.length === 0) {
     return (
       <div className="space-y-6">
-        <CreateGroupModal
-          rules={[]}
-          isOpen={isOpenEditModal}
-          mode="edit"
-          onClose={() => setIsOpenEditModal(false)}
-          existingGroup={userBetGroup}
-          onSubmit={onUpdateGroupInfo}
-        />
+        {editModal}
+        {renderHeader()}
 
         <div className="rounded-lg bg-white p-8 text-center shadow">
           <svg
@@ -352,55 +592,8 @@ export default function MyGroupRequestTable({
 
   return (
     <div className="space-y-6">
-      <CreateGroupModal
-        rules={[]}
-        isOpen={isOpenEditModal}
-        mode="edit"
-        onClose={() => setIsOpenEditModal(false)}
-        existingGroup={userBetGroup}
-        onSubmit={onUpdateGroupInfo}
-      />
-
-      {/* Header */}
-      <div>
-        <div className="flex flex-col justify-between space-y-2 md:flex-row md:space-y-0">
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900">
-              Grupo: {userBetGroup.name.toUpperCase()}
-            </h2>
-            <p className="text-xs font-thin text-gray-900">
-              {isDeadlinePassed
-                ? 'Apostas encerradas!'
-                : `Aceitando apostas até ${new Date(
-                    userBetGroup.deadlineAt
-                  ).toLocaleDateString('pt-BR', {
-                    year: 'numeric',
-                    month: 'long',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}`}
-            </p>
-          </div>
-          <Button
-            className="text-xs font-medium"
-            type="button"
-            variant="primary"
-            onClick={() => setIsOpenEditModal(true)}
-          >
-            Editar
-          </Button>
-        </div>
-        <p className="mt-1 text-sm font-thin text-gray-600">
-          Aceite ou rejeite participantes para o seu grupo. Você pode também
-          remover, caso precise.
-        </p>
-        {pendingRequests.length > 0 && (
-          <p className="mt-2 text-sm text-yellow-600">
-            {pendingRequests.length} solicitação(ões) pendente(s)
-          </p>
-        )}
-      </div>
+      {editModal}
+      {renderHeader()}
 
       {/* Table */}
       <div className="overflow-hidden rounded-lg bg-white shadow">
@@ -426,14 +619,17 @@ export default function MyGroupRequestTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200 bg-white">
-              {requests
+              {[...requests]
                 .sort((a, b) =>
                   (a.username || '').localeCompare(b.username || '')
                 )
                 .map((request) => (
                   <tr
                     key={`${request.userId}-${request.groupId}`}
-                    className="transition-colors hover:bg-gray-50"
+                    aria-busy={isRowBusy(request)}
+                    className={`transition-colors hover:bg-gray-50 ${
+                      isRowBusy(request) ? 'bg-gray-50 opacity-70' : ''
+                    }`}
                   >
                     {/* User Info */}
                     <td className="whitespace-nowrap px-6 py-4">
@@ -447,12 +643,13 @@ export default function MyGroupRequestTable({
                           <div className="flex items-center gap-2">
                             <div className="text-sm font-medium text-gray-900">
                               {request.username}
+                              {isViewer(request) && (
+                                <span className="ml-1 text-xs text-gray-400">
+                                  (você)
+                                </span>
+                              )}
                             </div>
-                            {isRequestAdmin(request) && (
-                              <span className="rounded bg-primary-300 px-2 py-0.5 text-xs font-medium text-white">
-                                Admin
-                              </span>
-                            )}
+                            {getRoleBadge(request)}
                           </div>
                         </div>
                       </div>
@@ -490,29 +687,10 @@ export default function MyGroupRequestTable({
                             type="button"
                             variant="primary"
                             onClick={() => handleApprove(request)}
-                            disabled={isLoading || isPending}
+                            disabled={isBusy}
                           >
-                            {isLoading || isPending ? (
-                              <svg
-                                className="h-4 w-4 animate-spin"
-                                xmlns="http://www.w3.org/2000/svg"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                              >
-                                <circle
-                                  className="opacity-25"
-                                  cx="12"
-                                  cy="12"
-                                  r="10"
-                                  stroke="currentColor"
-                                  strokeWidth="4"
-                                />
-                                <path
-                                  className="opacity-75"
-                                  fill="currentColor"
-                                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                />
-                              </svg>
+                            {isRunning(request, 'approve') ? (
+                              <InProgress label="Aprovando..." />
                             ) : (
                               <>
                                 <svg
@@ -537,29 +715,10 @@ export default function MyGroupRequestTable({
                             type="button"
                             variant="danger"
                             onClick={() => handleReject(request)}
-                            disabled={isLoading || isPending}
+                            disabled={isBusy}
                           >
-                            {isLoading || isPending ? (
-                              <svg
-                                className="h-4 w-4 animate-spin"
-                                xmlns="http://www.w3.org/2000/svg"
-                                fill="none"
-                                viewBox="0 0 24 24"
-                              >
-                                <circle
-                                  className="opacity-25"
-                                  cx="12"
-                                  cy="12"
-                                  r="10"
-                                  stroke="currentColor"
-                                  strokeWidth="4"
-                                />
-                                <path
-                                  className="opacity-75"
-                                  fill="currentColor"
-                                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                />
-                              </svg>
+                            {isRunning(request, 'reject') ? (
+                              <InProgress label="Rejeitando..." />
                             ) : (
                               <>
                                 <svg
@@ -580,30 +739,62 @@ export default function MyGroupRequestTable({
                             )}
                           </Button>
                         </div>
-                      ) : isRequestApproved(request) &&
-                        !isRequestAdmin(request) ? (
-                        <Button
-                          className="text-xs font-medium"
-                          type="button"
-                          variant="danger"
-                          onClick={() => handleRemove(request)}
-                          disabled={isLoading || isPending}
-                        >
-                          <svg
-                            className="mr-1 h-4 w-4"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                            />
-                          </svg>
-                          Remover
-                        </Button>
+                      ) : canToggleAdmin(request) || canRemove(request) ? (
+                        <div className="flex justify-end gap-2">
+                          {canToggleAdmin(request) && (
+                            <Button
+                              className="text-xs font-medium"
+                              type="button"
+                              variant="primary"
+                              onClick={() => handleToggleAdmin(request)}
+                              disabled={isBusy}
+                            >
+                              {isRunning(request, 'toggle-admin') ? (
+                                <InProgress
+                                  label={
+                                    isManager(request)
+                                      ? 'Removendo admin...'
+                                      : 'Promovendo...'
+                                  }
+                                />
+                              ) : isManager(request) ? (
+                                'Remover admin'
+                              ) : (
+                                'Tornar admin'
+                              )}
+                            </Button>
+                          )}
+                          {canRemove(request) && (
+                            <Button
+                              className="text-xs font-medium"
+                              type="button"
+                              variant="danger"
+                              onClick={() => handleRemove(request)}
+                              disabled={isBusy}
+                            >
+                              {isRunning(request, 'remove') ? (
+                                <InProgress label="Removendo..." />
+                              ) : (
+                                <>
+                                  <svg
+                                    className="mr-1 h-4 w-4"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    viewBox="0 0 24 24"
+                                  >
+                                    <path
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      strokeWidth={2}
+                                      d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                                    />
+                                  </svg>
+                                  Remover
+                                </>
+                              )}
+                            </Button>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-xs text-gray-400">—</span>
                       )}

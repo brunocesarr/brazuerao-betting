@@ -1,15 +1,12 @@
 import { authOptions } from '@/lib/auth'
+import { GroupForbiddenError, isGroupOwner } from '@/lib/group-roles'
 import {
   deleteBetGroup,
   existsUser,
-  getAllGroupRoles,
-  getUserGroups,
   joinBetGroup,
   unfollowBetGroup,
 } from '@/repositories/brazuerao.repository'
 import { updateBetGroup } from '@/repositories/user-bet-group.repository'
-import { UserBetGroup } from '@/types/domain'
-import { RoleGroupDBModel } from '@/types/entities'
 import { getServerSession } from 'next-auth'
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -34,20 +31,9 @@ export async function DELETE(
 
     const { groupId } = await params
 
-    const [roles, groups] = await Promise.all([
-      getAllGroupRoles(),
-      getUserGroups(session.user.id),
-    ])
-    const adminRole = roles.find(
-      (role: RoleGroupDBModel) => role.name.toUpperCase() === 'ADMIN'
-    )
-
-    if (
-      groups.some(
-        (group: UserBetGroup) =>
-          group.groupId === groupId && group.roleGroupId === adminRole?.id
-      )
-    ) {
+    // Only the owner (creator) deletes the group; any other member,
+    // including promoted admins, just leaves it.
+    if (await isGroupOwner(session.user.id, groupId)) {
       await deleteBetGroup(session.user.id, groupId)
     } else {
       await unfollowBetGroup(session.user.id, groupId)
@@ -56,6 +42,12 @@ export async function DELETE(
     return NextResponse.json({ success: true })
   } catch (error) {
     console.error('Erro ao deletar grupo:', error)
+    if (error instanceof GroupForbiddenError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 403 }
+      )
+    }
     return NextResponse.json(
       { success: false, error: 'Falha ao deletar grupo' },
       { status: 500 }
@@ -130,6 +122,12 @@ export async function PATCH(
     return NextResponse.json(newUserGroup)
   } catch (error) {
     console.error('Update error:', error)
+    if (error instanceof GroupForbiddenError) {
+      return NextResponse.json(
+        { error: 'Apenas administradores do grupo podem editá-lo' },
+        { status: 403 }
+      )
+    }
     return NextResponse.json({ error: 'Falha na atualizacão' }, { status: 500 })
   }
 }

@@ -33,6 +33,7 @@ model User {
   bets          Bet[]
   userBetGroups UserBetGroup[]
   passwordResetTokens PasswordResetToken[]
+  createdGroups BetGroup[]     @relation("GroupCreator")
 }
 
 model PasswordResetToken {
@@ -89,13 +90,19 @@ model BetGroup {
   isPrivate           Boolean        @default(true)
   allowPublicViewing  Boolean        @default(false)
   deadlineAt          DateTime       @default(now())
+  // Creator (owner) of the group: the only one who can promote/demote admins
+  // and delete the group. Null for legacy groups whose creator is unknown.
+  createdById         String?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt @default(now())
 
+  createdBy     User?          @relation("GroupCreator", fields: [createdById], references: [id], onDelete: SetNull)
   userBetGroups UserBetGroup[]
   scoringRuleBetGroups ScoringRuleBetGroup[]
   bets Bet[]
   groupSeasons GroupSeason[]
+
+  @@index([createdById])
 }
 
 model UserBetGroup {

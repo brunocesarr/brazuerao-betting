@@ -77,7 +77,7 @@ async function createNewBetGroup(
 }
 
 /**
- * Create new group from the Brazuerão API
+ * Delete (owner) or leave (anyone else) a group from the Brazuerão API
  */
 async function deleteBetGroup(groupId: string) {
   return withAPIErrorHandling(async () => {
@@ -96,7 +96,7 @@ async function joinBetGroup(groupId: string) {
 }
 
 /**
- * Join group from the Brazuerão API
+ * Update group info from the Brazuerão API
  */
 async function updateBetGroup(
   groupId: string,
@@ -116,6 +116,38 @@ async function updateBetGroup(
     })
     return data as UserBetGroup
   }, `${API_SOURCE}/user/groups/${groupId}`)
+}
+
+/**
+ * Close the group's bets for the active season now (group admins)
+ */
+async function closeGroupBets(groupId: string) {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.post(
+      `/user/groups/${groupId}/close-bets`
+    )
+    return data as UserBetGroup
+  }, `${API_SOURCE}/user/groups/${groupId}/close-bets`)
+}
+
+/**
+ * Promote a member to admin or demote an admin (group owner only)
+ */
+async function setGroupAdmin(
+  groupId: string,
+  userId: string,
+  isAdmin: boolean
+) {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.patch(
+      `/user/groups/${groupId}/admins`,
+      {
+        userId,
+        isAdmin,
+      }
+    )
+    return data.member as CurrentRequestBetGroup
+  }, `${API_SOURCE}/user/groups/${groupId}/admins`)
 }
 
 /**
@@ -176,6 +208,7 @@ async function createNewUser(name: string, email: string, password: string) {
 }
 
 export {
+  closeGroupBets,
   createNewBetGroup,
   createNewUser,
   deleteBetGroup,
@@ -183,6 +216,7 @@ export {
   getCurrentRequestByBetGroup,
   getUserInfo,
   joinBetGroup,
+  setGroupAdmin,
   updateBetGroup,
   updateUserBetGroup,
   updateUserInfo,

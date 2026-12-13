@@ -1,11 +1,30 @@
-import { assertGroupManager } from '@/lib/group-roles'
+import { RequestStatusEnum } from '@/constants/constants'
+import {
+  assertGroupManager,
+  assertGroupOwner,
+  GroupForbiddenError,
+  isGroupOwner,
+  ownsGroup,
+} from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
-import { getActiveSeasonYear } from '@/lib/season'
+import {
+  getActiveSeason,
+  getActiveSeasonYear,
+  SeasonClosedError,
+} from '@/lib/season'
 import {
   ensureGroupSeason,
   getDeadlinesByGroup,
 } from '@/repositories/group-season.repository'
-import { UserBetGroup } from '@/types/domain'
+import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
+
+/** Thrown when a group's bets for the active season are already closed. */
+export class GroupBetsClosedError extends Error {
+  constructor(message = 'Group bets are already closed') {
+    super(message)
+    this.name = 'GroupBetsClosedError'
+  }
+}
 
 // MARK: - Groups
 /**
@@ -58,6 +77,9 @@ export const getUserGroups = async (
       orderBy: {
         updatedAt: 'desc',
       },
+      include: {
+        roleGroup: { select: { name: true } },
+      },
     })
     const groups = await prisma.betGroup.findMany({
       where: {
@@ -81,6 +103,11 @@ export const getUserGroups = async (
           userId: relation.userId,
           roleGroupId: relation.roleGroupId,
           requestStatusId: relation.requestStatusId,
+          isOwner: ownsGroup(
+            group.createdById,
+            relation.userId,
+            relation.roleGroup.name
+          ),
         }
       })
       .filter((userGroup) => userGroup != null)
@@ -179,9 +206,162 @@ export const updateBetGroup = async (
       userId: userGroupRelation.userId,
       roleGroupId: userGroupRelation.roleGroupId,
       requestStatusId: userGroupRelation.requestStatusId,
+      isOwner: await isGroupOwner(userId, groupId),
     }
   } catch (error) {
     console.error('Update group error:', error)
+    throw error
+  }
+}
+
+/**
+ * Closes the group's bets for the active season right now: its deadline
+ * becomes `now`, which every bet write already checks. Reopening is done by
+ * editing the group's deadline. Any ADMIN/ROOT of the group may do it.
+ */
+export const closeGroupBets = async (
+  userId: string,
+  groupId: string
+): Promise<UserBetGroup> => {
+  try {
+    const relation = await assertGroupManager(userId, groupId)
+
+    const season = await getActiveSeason()
+    if (
+      !season ||
+      season.status === 'FINISHED' ||
+      season.status === 'UPCOMING'
+    ) {
+      throw new SeasonClosedError(
+        season?.year ?? new Date().getFullYear(),
+        season?.status ?? 'NOT_CONFIGURED'
+      )
+    }
+
+    const year = season.year
+    const now = new Date()
+
+    const group = await prisma.$transaction(async (tx) => {
+      const [existing, legacy] = await Promise.all([
+        tx.groupSeason.findUnique({
+          where: { groupId_year: { groupId, year } },
+        }),
+        tx.betGroup.findUniqueOrThrow({
+          where: { id: groupId },
+          select: { deadlineAt: true },
+        }),
+      ])
+
+      // Groups without a season entry yet still use the legacy deadline.
+      const currentDeadline = existing?.deadlineAt ?? legacy.deadlineAt
+      if (
+        existing?.closedAt != null ||
+        currentDeadline.getTime() <= now.getTime()
+      ) {
+        throw new GroupBetsClosedError()
+      }
+
+      if (existing) {
+        await tx.groupSeason.update({
+          where: { groupId_year: { groupId, year } },
+          data: { deadlineAt: now },
+        })
+      } else {
+        await ensureGroupSeason(groupId, year, now, tx)
+      }
+
+      // Legacy column kept in sync until it is retired.
+      return tx.betGroup.update({
+        where: { id: groupId },
+        data: { deadlineAt: now, updatedAt: now },
+      })
+    })
+
+    return {
+      groupId: group.id,
+      name: group.name,
+      challenge: group.challenge,
+      isPrivate: group.isPrivate,
+      deadlineAt: now,
+      allowPublicViewing: group.allowPublicViewing,
+      userId: relation.userId,
+      roleGroupId: relation.roleGroupId,
+      requestStatusId: relation.requestStatusId,
+      isOwner: await isGroupOwner(userId, groupId),
+    }
+  } catch (error) {
+    console.error('Close group bets error:', error)
+    throw error
+  }
+}
+
+/**
+ * Promotes an approved member to ADMIN or demotes an admin back to USER.
+ * Only the group owner may do it; the creator and ROOT memberships are
+ * never changed here, and nobody changes their own role.
+ */
+export const setGroupAdmin = async (
+  ownerId: string,
+  targetUserId: string,
+  groupId: string,
+  isAdmin: boolean
+): Promise<CurrentRequestBetGroup> => {
+  try {
+    await assertGroupOwner(ownerId, groupId)
+
+    if (ownerId === targetUserId) {
+      throw new GroupForbiddenError('Você não pode alterar o seu próprio papel')
+    }
+
+    const [group, target, role] = await Promise.all([
+      prisma.betGroup.findUniqueOrThrow({
+        where: { id: groupId },
+        select: { createdById: true },
+      }),
+      prisma.userBetGroup.findUnique({
+        where: { groupId_userId: { groupId, userId: targetUserId } },
+        include: { roleGroup: true, requestStatus: true },
+      }),
+      prisma.roleGroup.findFirstOrThrow({
+        where: { name: isAdmin ? 'ADMIN' : 'USER' },
+      }),
+    ])
+
+    if (!target) {
+      throw new GroupForbiddenError('Usuário não participa deste grupo')
+    }
+    if (group.createdById === targetUserId) {
+      throw new GroupForbiddenError('O criador do grupo é sempre administrador')
+    }
+    if (target.roleGroup.name.toUpperCase() === 'ROOT') {
+      throw new GroupForbiddenError('O papel ROOT não pode ser alterado aqui')
+    }
+    if (target.requestStatus.status !== RequestStatusEnum.approved) {
+      throw new GroupForbiddenError(
+        'Apenas participantes aprovados podem ser administradores'
+      )
+    }
+
+    const updated = await prisma.userBetGroup.update({
+      where: { groupId_userId: { groupId, userId: targetUserId } },
+      data: { roleGroupId: role.id },
+      include: { user: { select: { name: true, email: true } } },
+    })
+
+    return {
+      groupId: updated.groupId,
+      userId: updated.userId,
+      username: updated.user.name,
+      email: updated.user.email,
+      requestStatusId: updated.requestStatusId,
+      requestStatusDescription: target.requestStatus
+        .status as RequestStatusEnum,
+      createdAt: updated.createdAt,
+      role: role.name.toUpperCase(),
+      isCreator: false,
+    }
+  } catch (error) {
+    console.error('Set group admin error:', error)
     throw error
   }
 }
@@ -204,6 +384,7 @@ export const createNewBetGroup = async (
           isPrivate,
           deadlineAt,
           allowPublicViewing,
+          createdById: userId,
         },
       }),
       prisma.roleGroup.findFirstOrThrow({
@@ -250,6 +431,7 @@ export const createNewBetGroup = async (
       userId: userBetGroup.userId,
       roleGroupId: userBetGroup.roleGroupId,
       requestStatusId: userBetGroup.requestStatusId,
+      isOwner: true,
     }
   } catch (error) {
     console.error('Create group error:', error)
@@ -259,8 +441,9 @@ export const createNewBetGroup = async (
 
 export const deleteBetGroup = async (userId: string, groupId: string) => {
   try {
-    // Only the group's ADMIN/ROOT may delete it (cascades bets and history).
-    await assertGroupManager(userId, groupId)
+    // Only the group's owner may delete it (cascades bets and history);
+    // other admins can only leave.
+    await assertGroupOwner(userId, groupId)
 
     await prisma.betGroup.delete({
       where: {
@@ -307,6 +490,7 @@ export const joinBetGroup = async (userId: string, groupId: string) => {
       userId: userBetGroup.userId,
       roleGroupId: userBetGroup.roleGroupId,
       requestStatusId: userBetGroup.requestStatusId,
+      isOwner: false,
     }
   } catch (error) {
     console.error('Joining group error:', error)

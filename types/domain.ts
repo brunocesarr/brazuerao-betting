@@ -97,6 +97,11 @@ export interface UserBetGroup {
   userId?: string
   roleGroupId?: string
   requestStatusId?: string
+  /**
+   * True when the viewer owns the group (its creator, or ROOT): may
+   * promote/demote admins and delete the group.
+   */
+  isOwner?: boolean
 }
 
 /**
@@ -125,6 +130,10 @@ export interface CurrentRequestBetGroup {
   requestStatusId: string
   requestStatusDescription: RequestStatusEnum | undefined
   createdAt: Date
+  /** Member's role in the group: ADMIN, USER or ROOT. */
+  role?: string
+  /** True for the member who created the group. */
+  isCreator?: boolean
 }
 
 export type GroupTabType = 'my-groups' | 'find-groups'

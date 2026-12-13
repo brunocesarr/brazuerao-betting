@@ -3,7 +3,7 @@ import { Prisma, UserBetGroup } from '@prisma/client'
 
 type Tx = Prisma.TransactionClient | typeof prisma
 
-/** Roles allowed to manage a group (edit, delete, approve requests). */
+/** Roles allowed to manage a group (edit, close bets, approve requests). */
 export const GROUP_MANAGER_ROLES = ['ADMIN', 'ROOT'] as const
 
 export class GroupForbiddenError extends Error {
@@ -11,6 +11,28 @@ export class GroupForbiddenError extends Error {
     super(message)
     this.name = 'GroupForbiddenError'
   }
+}
+
+/** True for ADMIN/ROOT role names (case-insensitive). */
+export const isManagerRole = (roleName?: string | null): boolean =>
+  !!roleName &&
+  (GROUP_MANAGER_ROLES as readonly string[]).includes(roleName.toUpperCase())
+
+/**
+ * Owner = whoever may promote/demote admins and delete the group:
+ * - ROOT always;
+ * - the creator (BetGroup.createdById);
+ * - legacy groups with no known creator: any ADMIN (previous behavior).
+ */
+export const ownsGroup = (
+  createdById: string | null,
+  userId: string,
+  roleName?: string | null
+): boolean => {
+  const role = roleName?.toUpperCase()
+  if (role === 'ROOT') return true
+  if (createdById) return createdById === userId
+  return role === 'ADMIN'
 }
 
 /** Throws GroupForbiddenError unless `userId` is ADMIN or ROOT of the group. */
@@ -41,4 +63,34 @@ export async function assertGroupMember(
   })
   if (!relation) throw new GroupForbiddenError('Not a member of this group')
   return relation
+}
+
+/** True when `userId` owns the group (see `ownsGroup`). */
+export async function isGroupOwner(
+  userId: string,
+  groupId: string,
+  client: Tx = prisma
+): Promise<boolean> {
+  const relation = await client.userBetGroup.findUnique({
+    where: { groupId_userId: { groupId, userId } },
+    select: {
+      roleGroup: { select: { name: true } },
+      group: { select: { createdById: true } },
+    },
+  })
+  if (!relation) return false
+  return ownsGroup(relation.group.createdById, userId, relation.roleGroup.name)
+}
+
+/** Throws GroupForbiddenError unless `userId` owns the group. */
+export async function assertGroupOwner(
+  userId: string,
+  groupId: string,
+  client: Tx = prisma
+): Promise<void> {
+  if (!(await isGroupOwner(userId, groupId, client))) {
+    throw new GroupForbiddenError(
+      'Apenas o criador do grupo pode realizar esta ação'
+    )
+  }
 }

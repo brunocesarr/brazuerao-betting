@@ -10,12 +10,14 @@ import {
   updateGroupIdForUserBet,
 } from '@/services/brazuerao.service'
 import {
+  closeGroupBets as closeGroupBetsRequest,
   createNewBetGroup,
   deleteBetGroup,
   getBetGroupsByUserId,
   getCurrentRequestByBetGroup,
   getUserInfo,
   joinBetGroup,
+  setGroupAdmin as setGroupAdminRequest,
   updateBetGroup,
   updateUserBetGroup,
   updateUserInfo,
@@ -52,6 +54,7 @@ interface AuthContextType {
   updateGroupInfo: (params: UpdateGroupParams) => Promise<UserBetGroup | null>
   deleteGroup: (groupId: string) => Promise<boolean>
   joinGroup: (groupId: string) => Promise<boolean>
+  closeGroupBets: (groupId: string) => Promise<UserBetGroup | null>
 
   // Request Management
   getCurrentRequests: (groupId: string) => Promise<CurrentRequestBetGroup[]>
@@ -59,6 +62,11 @@ interface AuthContextType {
     userId: string,
     groupId: string,
     statusId: string
+  ) => Promise<CurrentRequestBetGroup | null>
+  setGroupAdmin: (
+    groupId: string,
+    userId: string,
+    isAdmin: boolean
   ) => Promise<CurrentRequestBetGroup | null>
 
   // Bet Actions
@@ -96,8 +104,10 @@ const ERROR_MESSAGES = {
   UPDATE_GROUP: 'Falha ao atualizar as informações do grupo.',
   DELETE_GROUP: 'Falha ao deletar o grupo.',
   JOIN_GROUP: 'Falha ao incluir no grupo.',
+  CLOSE_BETS: 'Falha ao encerrar as apostas do grupo.',
   FETCH_REQUESTS: 'Falha ao obter dados dos participantes do grupo.',
   HANDLE_REQUEST: 'Falha ao processar solicitação.',
+  SET_ADMIN: 'Falha ao alterar o administrador do grupo.',
   SAVE_BET: 'Falha ao salvar a aposta.',
 } as const
 
@@ -107,7 +117,10 @@ const SUCCESS_MESSAGES = {
   UPDATE_GROUP: 'Atualização feita com sucesso.',
   DELETE_GROUP: 'Grupo deletado com sucesso.',
   JOIN_GROUP: 'Inclusão no grupo feita com sucesso.',
+  CLOSE_BETS: 'Apostas do grupo encerradas com sucesso.',
   HANDLE_REQUEST: 'Ação realizada com sucesso.',
+  ADD_ADMIN: 'Participante promovido a administrador.',
+  REMOVE_ADMIN: 'Administrador removido com sucesso.',
   SAVE_BET: 'Aposta salva com sucesso.',
 } as const
 
@@ -357,7 +370,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   )
 
   /**
-   * Delete a bet group
+   * Delete a bet group (owner) or leave it (anyone else)
    */
   const deleteGroup = useCallback(
     async (groupId: string): Promise<boolean> => {
@@ -414,6 +427,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   )
 
+  /**
+   * Close the group's bets for the active season now.
+   * Does not toggle the global loading state, so the admin panel stays
+   * mounted while the request runs.
+   */
+  const closeGroupBets = useCallback(
+    async (groupId: string): Promise<UserBetGroup | null> => {
+      try {
+        const updatedGroup = await closeGroupBetsRequest(groupId)
+
+        setUserGroups((prev) =>
+          prev.map((group) =>
+            group.groupId === groupId ? { ...group, ...updatedGroup } : group
+          )
+        )
+
+        showToast({
+          type: 'success',
+          message: SUCCESS_MESSAGES.CLOSE_BETS,
+        })
+
+        return updatedGroup
+      } catch (err) {
+        handleError(err, ERROR_MESSAGES.CLOSE_BETS)
+        return null
+      }
+    },
+    [showToast]
+  )
+
   // ============================================================================
   // REQUEST MANAGEMENT
   // ============================================================================
@@ -462,6 +505,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [userBets, showToast]
+  )
+
+  /**
+   * Promote a member to admin or demote an admin (group owner only)
+   */
+  const setGroupAdmin = useCallback(
+    async (
+      groupId: string,
+      userId: string,
+      isAdmin: boolean
+    ): Promise<CurrentRequestBetGroup | null> => {
+      try {
+        const member = await setGroupAdminRequest(groupId, userId, isAdmin)
+
+        showToast({
+          type: 'success',
+          message: isAdmin
+            ? SUCCESS_MESSAGES.ADD_ADMIN
+            : SUCCESS_MESSAGES.REMOVE_ADMIN,
+        })
+
+        return member
+      } catch (err) {
+        handleError(err, ERROR_MESSAGES.SET_ADMIN)
+        return null
+      }
+    },
+    [showToast]
   )
 
   // ============================================================================
@@ -558,8 +629,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       updateGroupInfo,
       deleteGroup,
       joinGroup,
+      closeGroupBets,
       getCurrentRequests,
       handleCurrentRequest,
+      setGroupAdmin,
       saveMyBet,
     }),
     [
@@ -572,8 +645,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       updateGroupInfo,
       deleteGroup,
       joinGroup,
+      closeGroupBets,
       getCurrentRequests,
       handleCurrentRequest,
+      setGroupAdmin,
       saveMyBet,
     ]
   )

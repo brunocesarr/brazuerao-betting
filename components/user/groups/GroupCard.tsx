@@ -24,7 +24,11 @@ export default function GroupCard({
 }: GroupCardProps) {
   const isMyGroup = variant === 'my-group'
   const isAdmin =
-    group.roleGroupId && group.roleGroupId === DefaultValues.adminGroupRule?.id
+    !!group.roleGroupId &&
+    group.roleGroupId === DefaultValues.adminGroupRule?.id
+  // Only the owner deletes the group; promoted admins just leave it.
+  // Without the flag (older cached data) keep the previous behavior.
+  const isOwner = group.isOwner ?? isAdmin
   const isPending =
     group.requestStatusId &&
     group.requestStatusId === DefaultValues.pendingRequestStatus?.id
@@ -50,7 +54,7 @@ export default function GroupCard({
         </div>
         {isMyGroup && isAdmin && (
           <span className="px-2 py-1 text-xs font-medium bg-primary-300 text-white rounded">
-            Admin
+            {isOwner ? 'Criador' : 'Admin'}
           </span>
         )}
       </div>
@@ -92,15 +96,17 @@ export default function GroupCard({
           className="w-full mt-auto"
           type="button"
           variant="danger"
-          onClick={() => {
-            if (isAdmin) {
+          onClick={(event) => {
+            // Do not also select the card (opens the admin panel).
+            event?.stopPropagation?.()
+            if (isOwner) {
               onDeleteGroup?.(group.groupId)
             } else {
               onExitGroup?.(group.groupId)
             }
           }}
         >
-          {isAdmin ? 'Apagar' : isPending ? 'Cancelar solicitação' : 'Sair'}
+          {isOwner ? 'Apagar' : isPending ? 'Cancelar solicitação' : 'Sair'}
         </Button>
       )}
     </div>

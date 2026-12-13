@@ -252,6 +252,7 @@ function GroupManagementContent() {
             <MyGroupRequestCards
               userBetGroup={selectedGroup}
               onUpdateGroupInfo={handleUpdateGroupInfo}
+              onGroupChange={setSelectedGroup}
             />
           </div>
         )}
