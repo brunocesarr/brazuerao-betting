@@ -146,6 +146,10 @@ model Season {
   status         SeasonStatus @default(UPCOMING)
   betsCloseAt    DateTime
   finalStandings Json? // frozen table (Globo Esporte team names) written at close
+  // Teams taking part in the season, published by an admin before the league
+  // starts (until then the live source keeps showing last year's table).
+  // Array of { name, shield? } using Globo Esporte team names.
+  teams          Json?
   closedAt       DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt @default(now())

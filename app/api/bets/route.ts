@@ -6,6 +6,11 @@ import {
   SeasonClosedError,
 } from '@/lib/season'
 import {
+  findUnknownTeams,
+  getSeasonTeams,
+  isOfficialTeamList,
+} from '@/lib/season-teams'
+import {
   createUserBet,
   existsUser,
   getUserBets,
@@ -115,6 +120,22 @@ export async function POST(request: NextRequest) {
     const { predictions, groupId } = body.data
     // Writes always target the active season; the client does not choose it.
     const season = await getWritableSeasonYear()
+
+    // Once the season's team list is known (live table or admin-published
+    // list), reject teams that do not take part in it.
+    const seasonTeams = await getSeasonTeams(season).catch(() => null)
+    if (seasonTeams && isOfficialTeamList(seasonTeams.source)) {
+      const invalidTeams = findUnknownTeams(predictions, seasonTeams.teams)
+      if (invalidTeams.length > 0) {
+        return NextResponse.json(
+          {
+            error: 'Sua aposta tem times que não disputam esta temporada',
+            invalidTeams,
+          },
+          { status: 400 }
+        )
+      }
+    }
 
     const existingUser = await existsUser({ id: session.user.id })
     if (!existingUser) {

@@ -191,21 +191,31 @@ async function updateGroupIdForUserBet(groupId: string | null) {
 }
 
 /**
- * Fetches current groups from the Brazuerão API
+ * The group list used to be cached as the whole response object and read
+ * back as an array, so the cache never hit. Groups are created and changed
+ * by other users all the time, so the list is no longer cached; the stale
+ * entry is removed once.
+ */
+let legacyAllGroupsCacheCleared = false
+
+/**
+ * Fetches current groups from the Brazuerão API (always fresh)
  */
 async function getAllBetGroups(): Promise<UserBetGroup[]> {
-  const cacheBetGroups = localStorageService.getItem<UserBetGroup[]>(
-    LocalStorageKeysCache.GET_ALL_BET_GROUPS
-  )
-  if (cacheBetGroups && cacheBetGroups.length > 0) return cacheBetGroups
+  if (!legacyAllGroupsCacheCleared) {
+    legacyAllGroupsCacheCleared = true
+    localStorageService.deleteItem(LocalStorageKeysCache.GET_ALL_BET_GROUPS)
+  }
 
   return withAPIErrorHandling(async () => {
     const { data } = await appBrazuerao.get('/groups')
-    localStorageService.setItem<UserBetGroup[]>(
-      LocalStorageKeysCache.GET_ALL_BET_GROUPS,
-      data
-    )
-    return data.groups
+
+    // The client does not throw on 4xx/5xx: an error body has no `groups`.
+    if (!Array.isArray(data?.groups)) {
+      throw new Error(data?.error ?? 'Falha ao buscar grupos disponíveis')
+    }
+
+    return data.groups as UserBetGroup[]
   }, `${API_SOURCE}/groups`)
 }
 

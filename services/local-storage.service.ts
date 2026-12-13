@@ -43,15 +43,17 @@ function decrypt(encryptedData: string, key: string): string {
 }
 
 /**
- * Check if storage is expired
+ * True once `ttlSeconds` have passed since the value was stored.
+ * Invalid dates count as expired, so corrupted entries are refreshed.
+ *
+ * (The previous check compared the stored date against "now + ttl", which a
+ * past date can never exceed: nothing ever expired.)
  */
 function isExpired(storedDate: string, ttlSeconds: number): boolean {
-  const limitTime = new Date()
-  limitTime.setSeconds(limitTime.getSeconds() + ttlSeconds)
+  const storedTime = new Date(storedDate).getTime()
+  if (Number.isNaN(storedTime)) return true
 
-  const storedTime = new Date(storedDate)
-
-  return storedTime.getTime() > limitTime.getTime()
+  return Date.now() - storedTime >= ttlSeconds * 1000
 }
 
 // ============================================================================

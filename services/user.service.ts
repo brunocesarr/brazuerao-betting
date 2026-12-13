@@ -30,6 +30,23 @@ export type FinalizeGroupSeasonResponse =
     }
 
 /**
+ * The user's groups used to be read from one cache key and written to
+ * another (GET_USER_INFO): the cache never hit and the groups ended up in an
+ * unrelated key. Groups are per user (the key was not) and change through
+ * other people's actions (approvals, promotions, closed bets, finalized
+ * seasons), so they are no longer cached. Stale entries are removed once.
+ */
+let legacyGroupCacheCleared = false
+const clearLegacyGroupCache = () => {
+  if (legacyGroupCacheCleared) return
+  legacyGroupCacheCleared = true
+  localStorageService.deleteItem(
+    LocalStorageKeysCache.GET_BET_GROUPS_BY_USER_ID
+  )
+  localStorageService.deleteItem(LocalStorageKeysCache.GET_USER_INFO)
+}
+
+/**
  * Fetches current user info from the Brazuerão API
  */
 async function getUserInfo() {
@@ -52,20 +69,19 @@ async function updateUserInfo(name: string) {
 }
 
 /**
- * Fetches user's current groups from the Brazuerão API
+ * Fetches user's current groups from the Brazuerão API (always fresh)
  */
 async function getBetGroupsByUserId() {
-  const cacheBetGroups = localStorageService.getItem<UserBetGroup[]>(
-    LocalStorageKeysCache.GET_BET_GROUPS_BY_USER_ID
-  )
-  if (cacheBetGroups && cacheBetGroups.length > 0) return cacheBetGroups
+  clearLegacyGroupCache()
 
   return withAPIErrorHandling(async () => {
     const { data } = await appBrazuerao.get('/user/groups')
-    localStorageService.setItem<UserBetGroup[]>(
-      LocalStorageKeysCache.GET_USER_INFO,
-      data.groups as UserBetGroup[]
-    )
+
+    // The client does not throw on 4xx/5xx: an error body has no `groups`.
+    if (!Array.isArray(data?.groups)) {
+      throw new Error(data?.error ?? 'Falha ao obter os grupos do usuário.')
+    }
+
     return data.groups as UserBetGroup[]
   }, `${API_SOURCE}/user/groups`)
 }

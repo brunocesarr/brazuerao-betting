@@ -10,13 +10,17 @@ import { useConfirmDialog } from '@/lib/contexts/DialogContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useToast } from '@/lib/contexts/ToastContext'
 import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
-import { getBrazilianLeagueByGloboEsporte } from '@/services/brazuerao.service'
+import {
+  getActiveSeasonTeams,
+  SeasonTeamsSource,
+} from '@/services/standings.service'
 import {
   TeamPositionAPIResponse,
   TeamPrediction,
   UserBetAPIResponse,
 } from '@/types'
 import { UserBetGroup } from '@/types/domain'
+import { isBetOutdated, normalizeTeamName } from '@/utils/team-name.utils'
 import {
   closestCenter,
   DndContext,
@@ -32,7 +36,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { DoorClosedLockedIcon } from 'lucide-react'
+import { CalendarClock, DoorClosedLockedIcon } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 
@@ -49,6 +53,11 @@ export default function BettingPage() {
   )
 }
 
+interface TeamListInfo {
+  source: SeasonTeamsSource
+  sourceYear: number
+}
+
 function BettingContent() {
   const { userBets, userGroups, isLoading: authLoading, saveMyBet } = useAuth()
   const { season, year: seasonYear, isLoading: seasonLoading } = useSeason()
@@ -62,6 +71,10 @@ function BettingContent() {
   const [saveForAll, setSaveForAll] = useState<boolean>(true)
   const [isLoadingBet, setIsLoadingBet] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+  /** Where the team list came from (provisional lists get a warning). */
+  const [teamListInfo, setTeamListInfo] = useState<TeamListInfo | null>(null)
+  /** The saved bet does not have the same teams as the current list. */
+  const [betOutdated, setBetOutdated] = useState(false)
 
   const { isExpired: isGroupExpired, deadline } = useBetDeadline(
     selectedGroupId,
@@ -74,6 +87,8 @@ function BettingContent() {
   const isSeasonUpcoming = season?.status === 'UPCOMING'
   const isSeasonClosed = isSeasonFinished || isSeasonUpcoming
   const isExpired = isGroupExpired || isSeasonClosed
+  const teamsUnavailable = teamListInfo?.source === 'none'
+  const isProvisionalList = teamListInfo?.source === 'provisional'
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -88,9 +103,11 @@ function BettingContent() {
 
   const hasChanges = useMemo(() => {
     if (isExpired) return false
+    // An outdated bet must be saved again even if nothing was moved.
+    if (betOutdated && predictions.length > 0) return true
     if (savedPredictions.length === 0 && predictions.length > 0) return true
     return JSON.stringify(predictions) !== JSON.stringify(savedPredictions)
-  }, [predictions, savedPredictions, isExpired])
+  }, [predictions, savedPredictions, isExpired, betOutdated])
 
   useEffect(() => {
     if (!authLoading && !isSaving) {
@@ -140,9 +157,25 @@ function BettingContent() {
       try {
         setIsLoadingBet(true)
 
-        const brazilianTable = await getBrazilianLeagueByGloboEsporte()
+        // Teams of the ACTIVE season (not just whatever the live source
+        // shows, which is last year's table until the new league starts).
+        const seasonTeams = await getActiveSeasonTeams()
+        const brazilianTable = seasonTeams.teams
         const userBet = findUserBet(userBets, groupId)
         const predictions = createPredictions(brazilianTable, userBet)
+
+        setTeamListInfo({
+          source: seasonTeams.source,
+          sourceYear: seasonTeams.sourceYear,
+        })
+        setBetOutdated(
+          !!userBet &&
+            brazilianTable.length > 0 &&
+            isBetOutdated(
+              userBet.predictions,
+              brazilianTable.map((team) => team.name)
+            )
+        )
 
         // Only show predictions if not expired OR if user already has a bet OR if saving for all
         const shouldShowPredictions =
@@ -156,6 +189,8 @@ function BettingContent() {
           message: 'Erro ao carregar previsões',
           type: 'error',
         })
+        setTeamListInfo(null)
+        setBetOutdated(false)
         setPredictions([])
         setSavedPredictions([])
       } finally {
@@ -169,31 +204,45 @@ function BettingContent() {
     return bets.find((bet) => bet.groupId === groupId)
   }
 
+  /**
+   * Lays the team list out in the order of the user's bet. Teams missing
+   * from the bet (e.g. promoted teams) keep their list position and go after
+   * the bet's teams on ties; teams no longer in the list are dropped.
+   * Positions are re-numbered 1..n so they never collide.
+   */
   const createPredictions = (
     brazilianTable: TeamPositionAPIResponse[],
     userBet?: UserBetAPIResponse
   ): TeamPrediction[] => {
-    return brazilianTable
-      .map((team: TeamPositionAPIResponse, index: number) => {
-        let position = team.position
+    const betIndex = new Map(
+      (userBet?.predictions ?? []).map((name, index) => [
+        normalizeTeamName(name),
+        index,
+      ])
+    )
 
-        if (userBet) {
-          const predIndex = userBet.predictions.findIndex(
-            (prediction) => prediction === team.name
-          )
-          if (predIndex !== -1) {
-            position = predIndex + 1
-          }
-        }
-
+    const rows = brazilianTable.map(
+      (team: TeamPositionAPIResponse, index: number) => {
+        const predIndex = betIndex.get(normalizeTeamName(team.name))
         return {
-          teamId: String(index),
-          teamName: team.name,
-          position,
-          shieldUrl: team.shield,
+          inBet: predIndex !== undefined,
+          prediction: {
+            teamId: String(index),
+            teamName: team.name,
+            position: predIndex !== undefined ? predIndex + 1 : team.position,
+            shieldUrl: team.shield,
+          },
         }
-      })
-      .sort((a, b) => a.position - b.position)
+      }
+    )
+
+    return rows
+      .sort(
+        (a, b) =>
+          a.prediction.position - b.prediction.position ||
+          Number(b.inBet) - Number(a.inBet)
+      )
+      .map((row, index) => ({ ...row.prediction, position: index + 1 }))
   }
 
   const handleDragEnd = useCallback(
@@ -272,6 +321,7 @@ function BettingContent() {
 
       if (success) {
         setSavedPredictions(predictions)
+        setBetOutdated(false)
       }
     } catch (error) {
       console.error('Failed to save bet:', error)
@@ -355,8 +405,20 @@ function BettingContent() {
         {/* Loading State */}
         {isLoadingBet && <LoadingState message="Carregando aposta..." />}
 
+        {/* No team list yet for the season */}
+        {!isLoadingBet && teamsUnavailable && !isExpired && (
+          <div className="from-primary-700 to-white bg-gradient-to-br p-4 rounded-xl text-white mb-8">
+            <EmptyState
+              icon={CalendarClock}
+              title="Os times da temporada ainda não foram definidos"
+              description={`Assim que a lista de times do Brasileirão ${seasonYear} for publicada, você poderá montar sua aposta.`}
+            />
+          </div>
+        )}
+
         {!isLoadingBet &&
           predictions.length === 0 &&
+          !(teamsUnavailable && !isExpired) &&
           emptyStateByDeadlineExpired()}
 
         {/* Group Selection */}
@@ -381,6 +443,30 @@ function BettingContent() {
         {/* Predictions Table */}
         {!isLoadingBet && predictions.length > 0 && (
           <div className="space-y-8">
+            {/* Team list warnings */}
+            {!isExpired && isProvisionalList && teamListInfo && (
+              <div
+                role="status"
+                className="rounded-lg border border-yellow-300/40 bg-yellow-300/10 p-4 text-sm text-yellow-100"
+              >
+                ⚠️ <strong>Lista provisória de times.</strong> Os times do
+                Brasileirão {seasonYear} ainda não foram confirmados, então
+                estamos mostrando os times de {teamListInfo.sourceYear}. Times
+                promovidos e rebaixados podem mudar. Volte depois para revisar
+                sua aposta.
+              </div>
+            )}
+
+            {!isExpired && betOutdated && (
+              <div
+                role="status"
+                className="rounded-lg border border-primary-300/40 bg-primary-300/10 p-4 text-sm text-primary-50"
+              >
+                🔄 <strong>A lista de times desta temporada mudou</strong> desde
+                a sua última aposta. Revise as posições e salve novamente.
+              </div>
+            )}
+
             <p className="text-lg text-gray-300">
               Arraste os times para ordenar como você acha que vão terminar
             </p>
