@@ -6,6 +6,25 @@ import { GroupSeason, Prisma } from '@prisma/client'
 
 type Tx = Prisma.TransactionClient | typeof prisma
 
+type RuleLink = Prisma.ScoringRuleBetGroupGetPayload<{
+  include: { scoringRule: true }
+}>
+
+/** Serializes a group's rule links into the frozen snapshot format. */
+const toRulesSnapshot = (links: RuleLink[]): Prisma.InputJsonValue =>
+  links
+    .map(({ scoringRule: r }) => ({
+      id: r.id,
+      ruleType: r.ruleType,
+      description: r.description,
+      points: r.points,
+      priority: r.priority,
+      ranges: parseRanges(r.ranges),
+      isActive: r.isActive,
+      createdAt: r.createdAt.toISOString(),
+    }))
+    .sort((a, b) => a.priority - b.priority) as Prisma.InputJsonValue
+
 /**
  * Copies the rules a group is linked to into a JSON-serializable snapshot,
  * so later edits to ScoringRule rows never change a season already played.
@@ -19,18 +38,38 @@ export const buildRulesSnapshot = async (
     include: { scoringRule: true },
   })
 
-  return links
-    .map(({ scoringRule: r }) => ({
-      id: r.id,
-      ruleType: r.ruleType,
-      description: r.description,
-      points: r.points,
-      priority: r.priority,
-      ranges: parseRanges(r.ranges),
-      isActive: r.isActive,
-      createdAt: r.createdAt.toISOString(),
-    }))
-    .sort((a, b) => a.priority - b.priority) as Prisma.InputJsonValue
+  return toRulesSnapshot(links)
+}
+
+/**
+ * Same as `buildRulesSnapshot` for many groups in a single query. Every
+ * requested group gets an entry (an empty snapshot when it has no rules).
+ * Used by the rollover so a season with many groups does not issue one
+ * query per group inside its transaction.
+ */
+export const buildRulesSnapshots = async (
+  groupIds: string[],
+  client: Tx = prisma
+): Promise<Map<string, Prisma.InputJsonValue>> => {
+  const snapshots = new Map<string, Prisma.InputJsonValue>()
+  if (groupIds.length === 0) return snapshots
+
+  const links = await client.scoringRuleBetGroup.findMany({
+    where: { groupId: { in: groupIds } },
+    include: { scoringRule: true },
+  })
+
+  const linksByGroup = new Map<string, RuleLink[]>()
+  groupIds.forEach((groupId) => linksByGroup.set(groupId, []))
+  links.forEach((link) => linksByGroup.get(link.groupId)?.push(link))
+
+  // forEach instead of spreading the Map: works with any tsconfig `target`
+  // (no `downlevelIteration` needed).
+  linksByGroup.forEach((groupLinks, groupId) => {
+    snapshots.set(groupId, toRulesSnapshot(groupLinks))
+  })
+
+  return snapshots
 }
 
 /**

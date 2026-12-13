@@ -11,8 +11,22 @@ import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import { useLeaderboardDetails } from '@/lib/hooks/useLeaderboardDetails'
 import { calculateScoredRules } from '@/utils/leaderboard.utils'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { Suspense } from 'react'
 
+/**
+ * useSearchParams() must sit under a <Suspense> boundary, otherwise the
+ * static prerender of this route fails at build time
+ * (missing-suspense-with-csr-bailout).
+ */
 export default function LeaderboardDetailsPage() {
+  return (
+    <Suspense fallback={<LoadingState message="Carregando detalhes..." />}>
+      <LeaderboardDetailsContent />
+    </Suspense>
+  )
+}
+
+function LeaderboardDetailsContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
 

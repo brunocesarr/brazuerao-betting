@@ -33,6 +33,9 @@ const redirectToLogin = (request: NextRequest) => {
  * Bloqueia páginas protegidas para quem não tem sessão, antes de renderizar.
  * As rotas de API continuam validando a sessão em cada handler; o proxy é só
  * a primeira barreira, nunca a única.
+ *
+ * IMPORTANTE: este arquivo precisa ficar na raiz do projeto (mesmo nível de
+ * `app/`). Dentro de `app/` o Next.js não o reconhece e ele nunca executa.
  */
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl

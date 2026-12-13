@@ -7,6 +7,7 @@ import { LoadingState } from '@/components/shared/LoadingState'
 import EmptyState from '@/components/user/groups/EmptyState'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
+import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useToast } from '@/lib/contexts/ToastContext'
 import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import { getBrazilianLeagueByGloboEsporte } from '@/services/brazuerao.service'
@@ -33,10 +34,28 @@ import {
 } from '@dnd-kit/sortable'
 import { DoorClosedLockedIcon } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 
+/**
+ * useSearchParams() must sit under a <Suspense> boundary, otherwise the
+ * static prerender of this route fails at build time
+ * (missing-suspense-with-csr-bailout).
+ */
 export default function BettingPage() {
+  return (
+    <Suspense fallback={<LoadingState message="Carregando..." />}>
+      <BettingContent />
+    </Suspense>
+  )
+}
+
+function BettingContent() {
   const { userBets, userGroups, isLoading: authLoading, saveMyBet } = useAuth()
+  const {
+    season,
+    year: seasonYear,
+    isLoading: seasonLoading,
+  } = useSeason()
   const { showToast } = useToast()
   const { confirm } = useConfirmDialog()
   const params = useSearchParams()
@@ -48,7 +67,17 @@ export default function BettingPage() {
   const [isLoadingBet, setIsLoadingBet] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
 
-  const { isExpired, deadline } = useBetDeadline(selectedGroupId, userGroups)
+  const { isExpired: isGroupExpired, deadline } = useBetDeadline(
+    selectedGroupId,
+    userGroups
+  )
+
+  // The server rejects writes while the active season is FINISHED or
+  // UPCOMING (409). Reflect it in the UI too, including "save for all".
+  const isSeasonFinished = season?.status === 'FINISHED'
+  const isSeasonUpcoming = season?.status === 'UPCOMING'
+  const isSeasonClosed = isSeasonFinished || isSeasonUpcoming
+  const isExpired = isGroupExpired || isSeasonClosed
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -216,6 +245,8 @@ export default function BettingPage() {
   )
 
   const handleSubmit = async () => {
+    if (isExpired) return
+
     if (!saveForAll && !selectedGroupId) {
       showToast({
         message: 'Por favor, selecione um grupo.',
@@ -269,6 +300,30 @@ export default function BettingPage() {
     }
   }, [])
 
+  const formatDeadline = (date: Date) =>
+    date.toLocaleDateString('pt-BR', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+
+  const deadlineMessage = () => {
+    if (isSeasonFinished) {
+      return `A temporada ${seasonYear} foi encerrada e não aceita mais apostas`
+    }
+    if (isSeasonUpcoming) {
+      return `As apostas da temporada ${seasonYear} ainda não foram abertas`
+    }
+    if (deadline) {
+      return isExpired
+        ? `Apostas encerradas em ${formatDeadline(deadline)}`
+        : `Você pode editar sua aposta até ${formatDeadline(deadline)}`
+    }
+    return 'Você pode editar sua aposta a qualquer momento durante a temporada'
+  }
+
   const emptyStateByDeadlineExpired = () => {
     return userGroups.length <= 1 ? (
       <div className="from-primary-700 to-white bg-gradient-to-br p-4 rounded-xl text-white mb-8">
@@ -298,7 +353,7 @@ export default function BettingPage() {
       <div className="container mx-auto max-w-5xl px-4 space-y-8">
         {/* Header */}
         <h1 className="mb-8 text-4xl font-bold text-gray-50 text-center">
-          Sua aposta para o Brasileirão 2026
+          Sua aposta para o Brasileirão{seasonLoading ? '' : ` ${seasonYear}`}
         </h1>
 
         {/* Loading State */}
@@ -436,18 +491,7 @@ export default function BettingPage() {
 
               {/* Deadline Info */}
               <p className="mt-4 text-sm text-gray-200/90">
-                {deadline
-                  ? `Você pode editar sua aposta até ${deadline.toLocaleDateString(
-                      'pt-BR',
-                      {
-                        year: 'numeric',
-                        month: 'long',
-                        day: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      }
-                    )}`
-                  : 'Você pode editar sua aposta a qualquer momento durante a temporada'}
+                {deadlineMessage()}
               </p>
             </div>
           </div>

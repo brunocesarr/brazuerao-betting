@@ -1,10 +1,10 @@
 import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { prisma } from '@/lib/prisma'
-import { getActiveSeason } from '@/lib/season'
+import { getActiveSeason, getSeasonByYear } from '@/lib/season'
 import { getLiveStandings, isPreviousSeasonTable } from '@/lib/standings'
 import { zonedDateTimeToUtc } from '@/lib/timezone'
 import { computeLeaderboard } from '@/repositories/brazuerao.repository'
-import { buildRulesSnapshot } from '@/repositories/group-season.repository'
+import { buildRulesSnapshots } from '@/repositories/group-season.repository'
 import { TeamPositionAPIResponse } from '@/types/api'
 import { Prisma } from '@prisma/client'
 
@@ -365,17 +365,9 @@ export async function rolloverSeason(
       .map((row) => row.groupId)
       .filter((groupId) => !carriedIds.has(groupId))
 
-    // Sequential on purpose: one transaction connection.
-    const snapshots: {
-      groupId: string
-      rulesSnapshot: Prisma.InputJsonValue
-    }[] = []
-    for (const groupId of missing) {
-      snapshots.push({
-        groupId,
-        rulesSnapshot: await buildRulesSnapshot(groupId, tx),
-      })
-    }
+    // One batched query on the transaction connection (instead of one per
+    // group), so a season with many groups stays well within the timeout.
+    const snapshotsByGroup = await buildRulesSnapshots(missing, tx)
 
     const existing = await tx.season.findUnique({ where: { year } })
     const seasonCreated = !existing
@@ -396,11 +388,11 @@ export async function rolloverSeason(
         })
 
     const { count } = await tx.groupSeason.createMany({
-      data: snapshots.map(({ groupId, rulesSnapshot }) => ({
+      data: missing.map((groupId) => ({
         groupId,
         year,
         deadlineAt: season.betsCloseAt,
-        rulesSnapshot,
+        rulesSnapshot: snapshotsByGroup.get(groupId) ?? [],
       })),
       skipDuplicates: true,
     })
@@ -451,6 +443,18 @@ export async function runSeasonCron(now = new Date()): Promise<CronReport> {
   if (active.status === 'FINISHED') {
     report.rollover = await rolloverSeason(active.year)
     report.action = 'rolled-over'
+    return report
+  }
+
+  // A pre-created UPCOMING season becomes "active" (newest of any status)
+  // once the previous one is FINISHED and nothing is OPEN/LOCKED. Without
+  // this branch the cron would never open it: roll the previous year over.
+  if (active.status === 'UPCOMING') {
+    const previous = await getSeasonByYear(active.year - 1)
+    if (previous?.status === 'FINISHED') {
+      report.rollover = await rolloverSeason(previous.year)
+      report.action = 'rolled-over'
+    }
     return report
   }
 
