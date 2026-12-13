@@ -4,6 +4,7 @@ import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useNow } from '@/lib/hooks/useNow'
 import {
   formatDeadline,
+  formatRemaining,
   getSeasonBadge,
   type SeasonBadge,
   type SeasonTone,
@@ -99,8 +100,12 @@ const TONE_STYLES: Record<
   },
 }
 
+/**
+ * Gold call-to-action. No `display` here: callers choose it (inline-flex,
+ * flex, hidden sm:inline-flex...). Never wraps, never shrinks.
+ */
 const GOLD_BUTTON =
-  'items-center justify-center gap-1.5 rounded-lg bg-yellow-400 px-4 py-2 text-sm font-bold text-primary-900 shadow-md shadow-yellow-500/20 transition hover:-translate-y-0.5 hover:bg-yellow-300'
+  'shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-yellow-400 px-4 py-2 text-sm font-bold text-primary-900 shadow-md shadow-yellow-500/20 transition hover:-translate-y-0.5 hover:bg-yellow-300'
 
 // ============================================================================
 // HELPERS
@@ -156,11 +161,48 @@ function SeasonPill({
     <Link
       href={badge.betsOpen ? '/betting' : '/leaderboard'}
       title={deadlineTitle(badge)}
-      className={`items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs transition-colors hover:bg-white/10 ${TONE_STYLES[badge.tone].surface} ${className}`}
+      className={`shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs transition-colors hover:bg-white/10 ${TONE_STYLES[badge.tone].surface} ${className}`}
     >
       <SeasonIndicator tone={badge.tone} />
       <span className="font-semibold">{badge.label}</span>
       {badge.detail && <span className="opacity-80">· {badge.detail}</span>}
+    </Link>
+  )
+}
+
+/**
+ * "Apostar agora" with the countdown built in, so the navbar does not need
+ * a separate season pill while bets are open. Pulses in the final 48h.
+ */
+function BetNowButton({
+  badge,
+  now,
+  className = '',
+  onClick,
+}: {
+  badge: SeasonBadge
+  now: number
+  className?: string
+  onClick?: () => void
+}) {
+  const remaining = badge.deadline ? badge.deadline.getTime() - now : 0
+  const urgent = badge.tone === 'urgent'
+
+  return (
+    <Link
+      href="/betting"
+      onClick={onClick}
+      title={deadlineTitle(badge)}
+      className={`${GOLD_BUTTON} ${urgent ? 'animate-pulse-subtle' : ''} ${className}`}
+    >
+      <Zap className="h-4 w-4" aria-hidden />
+      Apostar agora
+      {remaining > 0 && (
+        <span className="rounded-md bg-primary-900/10 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums">
+          <span className="sr-only">, fecha em </span>
+          {formatRemaining(remaining)}
+        </span>
+      )}
     </Link>
   )
 }
@@ -250,6 +292,9 @@ export default function Navbar() {
   )
   const showBetCta =
     isAuthenticated && !!badge?.betsOpen && !isActivePath(pathname, '/betting')
+  // The CTA already carries the countdown: never show both (they would not
+  // fit next to the full desktop menu either).
+  const showSeasonPill = !!badge && !showBetCta
 
   // ==========================================================================
   // EFFECTS (subscriptions only; state is set in callbacks)
@@ -363,7 +408,7 @@ export default function Navbar() {
             </span>
           </Link>
 
-          {/* Desktop links */}
+          {/* Desktop links: never wrap; icons only from xl */}
           <ul className="ml-4 hidden items-center gap-1 lg:flex">
             {visibleLinks.map(({ href, label, icon: Icon }) => {
               const active = isActivePath(pathname, href)
@@ -373,14 +418,14 @@ export default function Navbar() {
                     href={href}
                     onClick={closeMenus}
                     aria-current={active ? 'page' : undefined}
-                    className={`relative flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-200 ${
+                    className={`relative flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-200 ${
                       active
                         ? 'bg-white/10 text-white'
                         : 'text-white/75 hover:bg-white/5 hover:text-white'
                     }`}
                   >
                     <Icon
-                      className={`h-4 w-4 ${active ? 'text-yellow-300' : ''}`}
+                      className={`hidden h-4 w-4 xl:block ${active ? 'text-yellow-300' : ''}`}
                       aria-hidden
                     />
                     {label}
@@ -397,22 +442,20 @@ export default function Navbar() {
           </ul>
 
           {/* Right side */}
-          <div className="ml-auto flex items-center gap-2">
-            {badge && (
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {showSeasonPill && badge && (
               <SeasonPill
                 badge={badge}
                 className="hidden md:inline-flex lg:hidden xl:inline-flex"
               />
             )}
 
-            {showBetCta && (
-              <Link
-                href="/betting"
-                className={`hidden sm:inline-flex ${GOLD_BUTTON}`}
-              >
-                <Zap className="h-4 w-4" aria-hidden />
-                Apostar agora
-              </Link>
+            {showBetCta && badge && (
+              <BetNowButton
+                badge={badge}
+                now={now}
+                className="hidden sm:inline-flex"
+              />
             )}
 
             {isSessionLoading ? (
@@ -431,7 +474,7 @@ export default function Navbar() {
                   className="flex items-center gap-2 rounded-full py-1 pl-1 pr-2 transition-colors hover:bg-white/10"
                 >
                   <Avatar name={userName} />
-                  <span className="hidden max-w-[8rem] truncate text-sm font-medium text-white xl:block">
+                  <span className="hidden max-w-[7rem] truncate text-sm font-medium text-white xl:block">
                     {firstName}
                   </span>
                   <ChevronDown
@@ -498,7 +541,7 @@ export default function Navbar() {
               <div className="hidden items-center gap-2 lg:flex">
                 <Link
                   href="/login"
-                  className="rounded-lg px-4 py-2 text-sm font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white"
+                  className="whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium text-white/85 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   Entrar
                 </Link>
@@ -535,15 +578,13 @@ export default function Navbar() {
             <div className="mx-auto max-h-[calc(100dvh-5rem)] max-w-7xl space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
               {badge && <MobileSeasonCard badge={badge} year={year} />}
 
-              {showBetCta && (
-                <Link
-                  href="/betting"
+              {showBetCta && badge && (
+                <BetNowButton
+                  badge={badge}
+                  now={now}
                   onClick={closeMenus}
-                  className={`flex w-full py-3 ${GOLD_BUTTON}`}
-                >
-                  <Zap className="h-4 w-4" aria-hidden />
-                  Apostar agora
-                </Link>
+                  className="flex min-h-12 w-full"
+                />
               )}
 
               <ul className="grid grid-cols-2 gap-2">
@@ -620,7 +661,7 @@ export default function Navbar() {
                     <Link
                       href="/register"
                       onClick={closeMenus}
-                      className={`flex py-3 ${GOLD_BUTTON}`}
+                      className={`flex min-h-12 ${GOLD_BUTTON}`}
                     >
                       Criar conta
                     </Link>
