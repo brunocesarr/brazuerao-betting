@@ -1,10 +1,15 @@
+import { type AlertLevel, sendOpsAlert } from '@/lib/alerts'
 import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeason, getSeasonByYear } from '@/lib/season'
 import { getLiveStandings, isPreviousSeasonTable } from '@/lib/standings'
 import { zonedDateTimeToUtc } from '@/lib/timezone'
 import { computeLeaderboard } from '@/repositories/brazuerao.repository'
-import { buildRulesSnapshots } from '@/repositories/group-season.repository'
+import {
+  buildRulesSnapshots,
+  mirrorLegacyDeadlines,
+  repairLegacyDeadlineDrift,
+} from '@/repositories/group-season.repository'
 import { TeamPositionAPIResponse } from '@/types/api'
 import { Prisma } from '@prisma/client'
 
@@ -15,39 +20,125 @@ import { Prisma } from '@prisma/client'
  * on the Season being changed.
  */
 
-type Tx = Prisma.TransactionClient | typeof prisma
+const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
 
-/** Default bets deadline for a new season: Jan 28, 17:59:59 Brasília time. */
-const defaultBetsCloseAt = (year: number) =>
-  zonedDateTimeToUtc({
-    year,
-    month: 1,
-    day: 28,
-    hour: 17,
-    minute: 59,
-    second: 59,
-  })
+// ============================================================================
+// CALENDAR (configurable: the Brasileirão calendar changes between years)
+// ============================================================================
+
+/** Feb 29 is rejected: it does not exist every year. */
+const isValidMonthDay = (month: number, day: number) =>
+  month >= 1 &&
+  month <= 12 &&
+  day >= 1 &&
+  !(month === 2 && day === 29) &&
+  new Date(Date.UTC(2024, month - 1, day)).getUTCMonth() === month - 1
+
+/** "MM-DD" -> { month, day }, or null when malformed. */
+const parseMonthDay = (value: string) => {
+  const match = /^(\d{2})-(\d{2})$/.exec(value.trim())
+  if (!match) return null
+  const month = Number(match[1])
+  const day = Number(match[2])
+  return isValidMonthDay(month, day) ? { month, day } : null
+}
+
+/** "MM-DDTHH:mm" -> { month, day, hour, minute }, or null when malformed. */
+const parseMonthDayTime = (value: string) => {
+  const match = /^(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim())
+  if (!match) return null
+  const [month, day, hour, minute] = match.slice(1).map(Number)
+  if (!isValidMonthDay(month, day) || hour > 23 || minute > 59) return null
+  return { month, day, hour, minute }
+}
+
+const DEFAULT_AUTO_CLOSE = { month: 11, day: 1 }
+const DEFAULT_BETS_CLOSE = { month: 1, day: 28, hour: 17, minute: 59 }
+
+/** Reads a calendar env var, warning (not failing) on a bad value. */
+function readCalendarEnv<T>(
+  name: string,
+  parse: (value: string) => T | null,
+  fallback: T,
+  expected: string
+): T {
+  const raw = process.env[name]
+  if (!raw) return fallback
+  const parsed = parse(raw)
+  if (parsed) return parsed
+  console.warn(
+    `[season] invalid ${name}="${raw}" (expected ${expected}); using the default`
+  )
+  return fallback
+}
+
+/**
+ * Default bets deadline for a new season, Brasília time.
+ * SEASON_DEFAULT_BETS_CLOSE_AT="MM-DDTHH:mm" (default 01-28T17:59, :59 s).
+ */
+export const defaultBetsCloseAt = (year: number) => {
+  const { month, day, hour, minute } = readCalendarEnv(
+    'SEASON_DEFAULT_BETS_CLOSE_AT',
+    parseMonthDayTime,
+    DEFAULT_BETS_CLOSE,
+    'MM-DDTHH:mm'
+  )
+  return zonedDateTimeToUtc({ year, month, day, hour, minute, second: 59 })
+}
 
 /** Midnight of Jan 1 in Brasília time. */
 const startOfYear = (year: number) =>
   zonedDateTimeToUtc({ year, month: 1, day: 1 })
 
+/**
+ * Earliest moment the cron may close a season on its own: a finished-looking
+ * table before it can only be a stale one.
+ * SEASON_AUTO_CLOSE_NOT_BEFORE="MM-DD" (default 11-01), Brasília time.
+ */
+export const autoCloseNotBefore = (year: number) => {
+  const { month, day } = readCalendarEnv(
+    'SEASON_AUTO_CLOSE_NOT_BEFORE',
+    parseMonthDay,
+    DEFAULT_AUTO_CLOSE,
+    'MM-DD'
+  )
+  return zonedDateTimeToUtc({ year, month, day })
+}
+
+// ============================================================================
+// LIMITS & TIME BUDGET
+// ============================================================================
+
 /** Generous limits: closing and rollover write rows for every group. */
 const TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 }
+
+/** Shortest transaction timeout ever used, even when the budget is low. */
+const MIN_TX_TIMEOUT_MS = 5_000
 
 /** Close retries when bets/memberships change while scoring. */
 const CLOSE_MAX_ATTEMPTS = 3
 
-/**
- * Earliest moment the cron may close a season on its own. The Brasileirão
- * ends around December 10; a finished-looking table before November can only
- * be a stale one.
- */
-const autoCloseNotBefore = (year: number) =>
-  zonedDateTimeToUtc({ year, month: 11, day: 1 })
+/** Time needed to start a close / a retry / a rollover from the cron. */
+const CLOSE_MIN_BUDGET_MS = 60_000
+const CLOSE_RETRY_MIN_BUDGET_MS = 30_000
+const ROLLOVER_MIN_BUDGET_MS = 20_000
 
 /** Groups scored at once: bounded so a big close never floods the pool. */
 const CONCURRENCY = 5
+
+/** Milliseconds left before `deadlineAt` (epoch ms); Infinity when unset. */
+const remainingMs = (deadlineAt?: number) =>
+  deadlineAt === undefined ? Number.POSITIVE_INFINITY : deadlineAt - Date.now()
+
+/** Transaction options that never outlive the caller's time budget. */
+const txOptionsWithin = (deadlineAt?: number) => ({
+  ...TX_OPTIONS,
+  timeout: Math.max(
+    MIN_TX_TIMEOUT_MS,
+    Math.min(TX_OPTIONS.timeout, remainingMs(deadlineAt) - 2_000)
+  ),
+})
 
 /** `Promise.all(items.map(fn))` with at most `limit` calls in flight. */
 async function mapLimit<T, R>(
@@ -61,6 +152,10 @@ async function mapLimit<T, R>(
   }
   return results
 }
+
+// ============================================================================
+// TABLE COMPLETENESS
+// ============================================================================
 
 /**
  * A round-robin table is final when every team has played 2 * (n - 1).
@@ -139,6 +234,12 @@ export interface CloseSeasonOptions {
   force?: boolean
   /** Unplayed matches tolerated by the completeness check (default 0). */
   maxMissingMatches?: number
+  /**
+   * Epoch ms by which the close must be done (serverless time limit). The
+   * transaction timeout is bounded by it and no retry starts without
+   * enough time left. Unset: no limit (manual/admin runs).
+   */
+  deadlineAt?: number
 }
 
 export type CloseSeasonResult =
@@ -147,6 +248,8 @@ export type CloseSeasonResult =
 
 class AlreadyClosedError extends Error {}
 class StaleScoringError extends Error {}
+
+type Tx = Prisma.TransactionClient | typeof prisma
 
 /**
  * Cheap fingerprint of everything a ranking depends on. If it changes
@@ -231,7 +334,12 @@ const isRetryable = (error: unknown) =>
  */
 export async function closeSeason(
   year: number,
-  { standings, force = false, maxMissingMatches = 0 }: CloseSeasonOptions = {}
+  {
+    standings,
+    force = false,
+    maxMissingMatches = 0,
+    deadlineAt,
+  }: CloseSeasonOptions = {}
 ): Promise<CloseSeasonResult> {
   const season = await prisma.season.findUnique({ where: { year } })
   if (!season) throw new Error(`Season ${year} not found`)
@@ -266,6 +374,12 @@ export async function closeSeason(
   }
 
   for (let attempt = 1; ; attempt++) {
+    if (attempt > 1 && remainingMs(deadlineAt) < CLOSE_RETRY_MIN_BUDGET_MS) {
+      throw new Error(
+        `Season ${year}: data kept changing and there is no time left to retry; the next run will close it`
+      )
+    }
+
     // Score first (outside the transaction, it is heavy), then verify inside
     // the transaction that nothing it depends on changed meanwhile.
     const fingerprint = await scoringFingerprint(year)
@@ -311,7 +425,7 @@ export async function closeSeason(
           })
         },
         {
-          ...TX_OPTIONS,
+          ...txOptionsWithin(deadlineAt),
           isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         }
       )
@@ -337,7 +451,7 @@ export async function closeSeason(
 // ============================================================================
 
 export interface RolloverOptions {
-  /** Bets deadline for the new season; defaults to Jan 28 of that year. */
+  /** Bets deadline for the new season; defaults to defaultBetsCloseAt. */
   betsCloseAt?: Date
   /** Allow rolling over a season that has not been closed yet. */
   force?: boolean
@@ -413,11 +527,9 @@ export async function rolloverSeason(
       })),
       skipDuplicates: true,
     })
-    // Legacy column kept in sync until it is retired.
-    await tx.betGroup.updateMany({
-      where: { id: { in: missing } },
-      data: { deadlineAt: season.betsCloseAt },
-    })
+    // Same transaction, single helper: the legacy column mirrors the new
+    // active season's deadline.
+    await mirrorLegacyDeadlines(missing, season.betsCloseAt, tx)
 
     return { year, seasonCreated, groupsCarriedOver: count }
   }, TX_OPTIONS)
@@ -427,6 +539,11 @@ export async function rolloverSeason(
 // CRON
 // ============================================================================
 
+export interface CronAlert {
+  level: AlertLevel
+  message: string
+}
+
 export interface CronReport {
   locked: number[]
   activeYear: number | null
@@ -434,33 +551,89 @@ export interface CronReport {
     | 'none'
     | 'waiting-for-season-end'
     | 'waiting-for-final-table'
+    | 'live-source-unavailable'
+    | 'deferred-no-time-left'
     | 'closed-and-rolled-over'
+    | 'closed-rollover-pending'
     | 'rolled-over'
   closed?: CloseSeasonResult
   rollover?: RolloverResult
+  /** Daily health check of the live table source. */
+  liveSource?: { ok: true; teams: number } | { ok: false; error: string }
+  /** Legacy BetGroup deadlines realigned with GroupSeason. */
+  deadlinesRepaired?: number
+  /** Kept for compatibility; also present in `alerts`. */
   warning?: string
+  /** Everything a human should look at; also sent to ALERT_WEBHOOK_URL. */
+  alerts: CronAlert[]
 }
 
-/**
- * Daily job. Locks seasons whose deadline passed, then, once the league
- * table is final, closes the LOCKED season and opens the next one.
- */
-export async function runSeasonCron(now = new Date()): Promise<CronReport> {
-  const locked = await lockExpiredSeasons(now)
-  const active = await getActiveSeason()
-  const report: CronReport = {
-    locked,
-    activeYear: active?.year ?? null,
-    action: 'none',
-  }
+export interface SeasonCronOptions {
+  /**
+   * Epoch ms by which the run must end (function time limit minus a
+   * margin). Heavy steps are deferred to the next run when time is short;
+   * every step is idempotent, so the next run picks up where this stopped.
+   */
+  deadlineAt?: number
+}
 
-  if (!active) return report
+/** Detects scraper breakage early instead of at season close. */
+async function checkLiveSource(report: CronReport, seasonRunning: boolean) {
+  try {
+    const table = await fetchGloboStandings({ fresh: true })
+    report.liveSource = { ok: true, teams: table.length }
+  } catch (error) {
+    const message = messageOf(error)
+    report.liveSource = { ok: false, error: message }
+    report.alerts.push({
+      level: seasonRunning ? 'error' : 'warning',
+      message:
+        `Live table source (Globo Esporte) is failing: ${message}. ` +
+        'Live views fall back to stale data. If it persists, publish the ' +
+        'teams via /api/admin/seasons/[year]/teams and close the season ' +
+        'manually with `standings`.',
+    })
+  }
+}
+
+/** Keeps the legacy deadline column aligned with GroupSeason. */
+async function repairDeadlines(report: CronReport, year: number) {
+  try {
+    const repaired = await repairLegacyDeadlineDrift(year)
+    if (repaired > 0) {
+      report.deadlinesRepaired = repaired
+      report.alerts.push({
+        level: 'warning',
+        message:
+          `${repaired} group(s) had BetGroup.deadlineAt out of sync with ` +
+          `GroupSeason ${year}; the legacy column was realigned. Some code ` +
+          'path is still writing deadlines outside setGroupSeasonDeadline.',
+      })
+    }
+  } catch (error) {
+    report.alerts.push({
+      level: 'warning',
+      message: `Deadline drift check failed: ${messageOf(error)}`,
+    })
+  }
+}
+
+async function runCronSteps(
+  report: CronReport,
+  now: Date,
+  deadlineAt?: number
+) {
+  report.locked = await lockExpiredSeasons(now)
+  const active = await getActiveSeason()
+  report.activeYear = active?.year ?? null
+
+  if (!active) return
 
   // A season closed earlier whose rollover did not complete: finish it.
   if (active.status === 'FINISHED') {
     report.rollover = await rolloverSeason(active.year)
     report.action = 'rolled-over'
-    return report
+    return
   }
 
   // A pre-created UPCOMING season becomes "active" (newest of any status)
@@ -472,36 +645,109 @@ export async function runSeasonCron(now = new Date()): Promise<CronReport> {
       report.rollover = await rolloverSeason(previous.year)
       report.action = 'rolled-over'
     }
-    return report
+    return
   }
 
-  if (active.status !== 'LOCKED') return report
+  // OPEN or LOCKED from here on.
+  await repairDeadlines(report, active.year)
+  await checkLiveSource(report, active.status === 'LOCKED')
+
+  if (active.status !== 'LOCKED') return
 
   if (now < autoCloseNotBefore(active.year)) {
     report.action = 'waiting-for-season-end'
-    return report
+    return
   }
 
   const maxMissingMatches = missingMatchesTolerance(active.year, now)
 
   // Empty while the source still shows the previous season's table.
-  const table = await getLiveStandings(active.year, { fresh: true })
+  let table: TeamPositionAPIResponse[]
+  try {
+    table = await getLiveStandings(active.year, { fresh: true })
+  } catch (error) {
+    report.action = 'live-source-unavailable'
+    report.alerts.push({
+      level: 'error',
+      message:
+        `Could not read the live table to close ${active.year}: ` +
+        `${messageOf(error)}. Close it manually with the final standings.`,
+    })
+    return
+  }
+
   if (!isTableComplete(table, maxMissingMatches)) {
     report.action = 'waiting-for-final-table'
     if (now >= startOfYear(active.year + 1)) {
       report.warning =
         `Season ${active.year} is still LOCKED after the year ended and the ` +
         `live table is not final. Close it manually with the final standings.`
-      console.error(report.warning)
+      report.alerts.push({ level: 'error', message: report.warning })
     }
-    return report
+    return
+  }
+
+  if (remainingMs(deadlineAt) < CLOSE_MIN_BUDGET_MS) {
+    report.action = 'deferred-no-time-left'
+    report.alerts.push({
+      level: 'warning',
+      message: `Season ${active.year} is ready to close but this run is out of time; the next run will close it.`,
+    })
+    return
   }
 
   report.closed = await closeSeason(active.year, {
     standings: table,
     maxMissingMatches,
+    deadlineAt,
   })
+
+  // The FINISHED branch above completes it on the next run.
+  if (remainingMs(deadlineAt) < ROLLOVER_MIN_BUDGET_MS) {
+    report.action = 'closed-rollover-pending'
+    report.alerts.push({
+      level: 'warning',
+      message: `Season ${active.year} closed; rollover deferred to the next run (out of time).`,
+    })
+    return
+  }
+
   report.rollover = await rolloverSeason(active.year)
   report.action = 'closed-and-rolled-over'
+}
+
+/**
+ * Daily job. Locks seasons whose deadline passed, checks the live source
+ * and deadline consistency, then, once the league table is final, closes
+ * the LOCKED season and opens the next one. Alerts are always delivered,
+ * also when a step throws.
+ */
+export async function runSeasonCron(
+  now = new Date(),
+  { deadlineAt }: SeasonCronOptions = {}
+): Promise<CronReport> {
+  const report: CronReport = {
+    locked: [],
+    activeYear: null,
+    action: 'none',
+    alerts: [],
+  }
+
+  try {
+    await runCronSteps(report, now, deadlineAt)
+  } catch (error) {
+    report.alerts.push({
+      level: 'error',
+      message: `Season cron failed (last action: ${report.action}): ${messageOf(error)}`,
+    })
+    throw error
+  } finally {
+    await Promise.all(
+      report.alerts.map((alert) =>
+        sendOpsAlert({ ...alert, source: 'season-cron' })
+      )
+    )
+  }
+
   return report
 }

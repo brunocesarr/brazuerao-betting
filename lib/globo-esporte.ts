@@ -7,8 +7,16 @@ const URL_BASE_GLOBOESPORTE = 'https://ge.globo.com'
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
-/** Live table is reused for a few minutes to avoid hammering the source. */
-const CACHE_TTL_MS = 5 * 60 * 1000
+/**
+ * Two cache layers:
+ * - shared (Next.js Data Cache): one scrape every few minutes for ALL
+ *   serverless instances, so a traffic spike does not multiply requests;
+ * - local (per instance): short, avoids a cache round trip per request.
+ */
+const LOCAL_CACHE_TTL_MS = 60 * 1000
+const SHARED_CACHE_REVALIDATE_SECONDS = 5 * 60
+const SHARED_CACHE_KEY = ['globo-esporte', 'brasileirao-serie-a', 'v1']
+export const GLOBO_STANDINGS_CACHE_TAG = 'globo-standings'
 
 /** Sanity bounds for a league table (Série A has 20 teams). */
 const MIN_TEAMS = 2
@@ -35,6 +43,9 @@ const client = axios.create({
 
 let cache: { data: TeamPositionAPIResponse[]; fetchedAt: number } | null = null
 let inFlight: Promise<TeamPositionAPIResponse[]> | null = null
+
+type Scraper = () => Promise<TeamPositionAPIResponse[]>
+let sharedScraper: Promise<Scraper | null> | null = null
 
 const copy = (table: TeamPositionAPIResponse[]) =>
   table.map((team) => ({ ...team }))
@@ -132,22 +143,57 @@ async function scrapeStandings(): Promise<TeamPositionAPIResponse[]> {
 }
 
 /**
+ * Cross-instance cache through the Next.js Data Cache. Only exists inside
+ * the Next.js server runtime: scripts and tests scrape directly. Loaded
+ * lazily so this module never pulls `next/cache` into other contexts.
+ * Errors are never cached, so a broken scrape is retried on the next call.
+ */
+function getSharedScraper(): Promise<Scraper | null> {
+  if (!process.env.NEXT_RUNTIME) return Promise.resolve(null)
+
+  if (!sharedScraper) {
+    sharedScraper = import('next/cache')
+      .then(
+        ({ unstable_cache }) =>
+          unstable_cache(scrapeStandings, SHARED_CACHE_KEY, {
+            revalidate: SHARED_CACHE_REVALIDATE_SECONDS,
+            tags: [GLOBO_STANDINGS_CACHE_TAG],
+          }) as Scraper
+      )
+      .catch((error) => {
+        console.warn(
+          '[globo-esporte] shared cache unavailable, scraping directly',
+          error
+        )
+        return null
+      })
+  }
+  return sharedScraper
+}
+
+async function readThroughSharedCache(): Promise<TeamPositionAPIResponse[]> {
+  const shared = await getSharedScraper()
+  return shared ? shared() : scrapeStandings()
+}
+
+/**
  * Scrapes the CURRENT Brasileirão Série A table from Globo Esporte.
  * Globo only exposes the live season; historical tables must come from the
  * frozen `Season.finalStandings`.
  *
- * Results are cached in memory for a few minutes and concurrent calls share
- * one request. Pass `fresh: true` to bypass the cache (season close).
+ * Reads go through the local cache, then the shared cache, then the source;
+ * concurrent calls on one instance share one request. Pass `fresh: true` to
+ * bypass every cache (season close, health check).
  */
 export async function fetchGloboStandings({
   fresh = false,
 }: { fresh?: boolean } = {}): Promise<TeamPositionAPIResponse[]> {
-  if (!fresh && cache && Date.now() - cache.fetchedAt < CACHE_TTL_MS) {
+  if (!fresh && cache && Date.now() - cache.fetchedAt < LOCAL_CACHE_TTL_MS) {
     return copy(cache.data)
   }
   if (!fresh && inFlight) return copy(await inFlight)
 
-  const request = scrapeStandings()
+  const request = (fresh ? scrapeStandings() : readThroughSharedCache())
     .then((data) => {
       cache = { data, fetchedAt: Date.now() }
       return data

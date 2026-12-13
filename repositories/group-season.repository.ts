@@ -97,6 +97,110 @@ export const ensureGroupSeason = async (
   })
 }
 
+// ============================================================================
+// DEADLINES: GroupSeason is the source of truth. BetGroup.deadlineAt is a
+// legacy mirror of the ACTIVE season's deadline, kept until the column is
+// retired. Every deadline write must go through `setGroupSeasonDeadline`
+// (or `mirrorLegacyDeadlines` for batches), never touch the column directly.
+// ============================================================================
+
+/**
+ * Copies a deadline into the legacy BetGroup column for many groups.
+ * Pass a transaction client so it commits with the GroupSeason write.
+ */
+export const mirrorLegacyDeadlines = async (
+  groupIds: string[],
+  deadlineAt: Date,
+  client: Tx = prisma
+): Promise<number> => {
+  if (groupIds.length === 0) return 0
+  const { count } = await client.betGroup.updateMany({
+    where: { id: { in: groupIds } },
+    data: { deadlineAt },
+  })
+  return count
+}
+
+/**
+ * Sets a group's deadline for a season: creates the GroupSeason entry when
+ * missing, updates it, and mirrors the value into the legacy column.
+ * `mirrorLegacy: false` for seasons that are not the active one.
+ */
+export const setGroupSeasonDeadline = async (
+  groupId: string,
+  year: number,
+  deadlineAt: Date,
+  client: Tx = prisma,
+  { mirrorLegacy = true }: { mirrorLegacy?: boolean } = {}
+): Promise<GroupSeason> => {
+  await ensureGroupSeason(groupId, year, deadlineAt, client)
+
+  const groupSeason = await client.groupSeason.update({
+    where: { groupId_year: { groupId, year } },
+    data: { deadlineAt },
+  })
+
+  if (mirrorLegacy) await mirrorLegacyDeadlines([groupId], deadlineAt, client)
+  return groupSeason
+}
+
+export interface DeadlineDrift {
+  groupId: string
+  seasonDeadline: Date
+  legacyDeadline: Date
+}
+
+/**
+ * Open group-seasons whose legacy BetGroup.deadlineAt no longer matches.
+ * Closed ones are ignored: their deadline is history.
+ */
+export const findLegacyDeadlineDrift = async (
+  year: number,
+  client: Tx = prisma
+): Promise<DeadlineDrift[]> => {
+  const rows = await client.groupSeason.findMany({
+    where: { year, closedAt: null },
+    select: {
+      groupId: true,
+      deadlineAt: true,
+      group: { select: { deadlineAt: true } },
+    },
+  })
+
+  return rows
+    .filter(
+      (row) => row.group.deadlineAt.getTime() !== row.deadlineAt.getTime()
+    )
+    .map((row) => ({
+      groupId: row.groupId,
+      seasonDeadline: row.deadlineAt,
+      legacyDeadline: row.group.deadlineAt,
+    }))
+}
+
+/**
+ * Realigns the legacy column with GroupSeason. Conditional on the value
+ * read, so a concurrent deadline edit is never overwritten with stale data.
+ * Returns how many groups were fixed.
+ */
+export const repairLegacyDeadlineDrift = async (
+  year: number,
+  client: Tx = prisma
+): Promise<number> => {
+  const drift = await findLegacyDeadlineDrift(year, client)
+  let repaired = 0
+
+  for (const row of drift) {
+    const { count } = await client.betGroup.updateMany({
+      where: { id: row.groupId, deadlineAt: row.legacyDeadline },
+      data: { deadlineAt: row.seasonDeadline },
+    })
+    repaired += count
+  }
+
+  return repaired
+}
+
 export const getGroupSeason = async (groupId: string, year: number) =>
   prisma.groupSeason.findUnique({
     where: { groupId_year: { groupId, year } },

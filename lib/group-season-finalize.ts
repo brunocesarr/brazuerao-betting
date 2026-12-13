@@ -7,7 +7,10 @@ import {
 } from '@/lib/season-lifecycle'
 import { getLiveStandings } from '@/lib/standings'
 import { computeLeaderboard } from '@/repositories/brazuerao.repository'
-import { ensureGroupSeason } from '@/repositories/group-season.repository'
+import {
+  ensureGroupSeason,
+  setGroupSeasonDeadline,
+} from '@/repositories/group-season.repository'
 import { TeamPositionAPIResponse } from '@/types/api'
 import { Prisma } from '@prisma/client'
 
@@ -24,6 +27,11 @@ import { Prisma } from '@prisma/client'
  * freeze. If phase 2 fails for good, phase 1 is undone (the previous
  * deadline is restored) unless someone else finalized the group or changed
  * its deadline in the meantime.
+ *
+ * Deadlines are only written through `setGroupSeasonDeadline`, which updates
+ * GroupSeason (source of truth) and mirrors the legacy BetGroup column in
+ * the same transaction. This module only handles the ACTIVE season, so the
+ * legacy mirror is always wanted here.
  */
 
 type Tx = Prisma.TransactionClient | typeof prisma
@@ -150,15 +158,9 @@ async function closeBetsNow(
       return { deadlineAt: groupSeason.deadlineAt, previousDeadline: null }
     }
 
-    await tx.groupSeason.update({
-      where: { id: groupSeason.id },
-      data: { deadlineAt: now },
-    })
-    // Legacy column kept in sync until it is retired.
-    await tx.betGroup.update({
-      where: { id: groupId },
-      data: { deadlineAt: now },
-    })
+    // Single write path: GroupSeason + legacy mirror, same transaction.
+    await setGroupSeasonDeadline(groupId, year, now, tx)
+
     return { deadlineAt: now, previousDeadline: groupSeason.deadlineAt }
   })
 }
@@ -174,6 +176,7 @@ async function reopenBets(
   previousDeadline: Date
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
+    // Row lock: no concurrent edit can slip in between check and write.
     const [row] = await tx.$queryRaw<
       { id: string; closedAt: Date | null; deadlineAt: Date }[]
     >`SELECT "id", "closedAt", "deadlineAt" FROM "GroupSeason" WHERE "groupId" = ${groupId} AND "year" = ${year} FOR UPDATE`
@@ -186,14 +189,8 @@ async function reopenBets(
       return false
     }
 
-    await tx.groupSeason.update({
-      where: { id: row.id },
-      data: { deadlineAt: previousDeadline },
-    })
-    await tx.betGroup.update({
-      where: { id: groupId },
-      data: { deadlineAt: previousDeadline },
-    })
+    // Single write path: GroupSeason + legacy mirror, same transaction.
+    await setGroupSeasonDeadline(groupId, year, previousDeadline, tx)
     return true
   }, TX_OPTIONS)
 }

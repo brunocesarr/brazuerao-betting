@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => {
     prisma,
     computeLeaderboard: vi.fn(),
     ensureGroupSeason: vi.fn(),
+    setGroupSeasonDeadline: vi.fn(),
   }
 })
 
@@ -44,6 +45,7 @@ vi.mock('@/repositories/brazuerao.repository', () => ({
 }))
 vi.mock('@/repositories/group-season.repository', () => ({
   ensureGroupSeason: mocks.ensureGroupSeason,
+  setGroupSeasonDeadline: mocks.setGroupSeasonDeadline,
 }))
 
 import { finalizeGroupSeason } from '@/lib/group-season-finalize'
@@ -51,12 +53,15 @@ import { finalizeGroupSeason } from '@/lib/group-season-finalize'
 const FUTURE = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
 const emptyAggregate = { _count: { _all: 0 }, _max: { updatedAt: null } }
 
+type DeadlineClient = typeof mocks.tx
+
 describe('finalizeGroupSeason (#5)', () => {
   /** finalize warns when it reopens the bets; silenced here and asserted. */
   let warnLog: MockInstance<typeof console.warn>
   let errorLog: MockInstance<typeof console.error>
 
   beforeEach(() => {
+    vi.clearAllMocks()
     warnLog = vi.spyOn(console, 'warn').mockImplementation(() => {})
     errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -69,6 +74,26 @@ describe('finalizeGroupSeason (#5)', () => {
       deadlineAt: FUTURE,
     })
     mocks.ensureGroupSeason.mockResolvedValue({ id: 'gs1', deadlineAt: FUTURE })
+    // Same contract as the real helper: GroupSeason + legacy mirror, both
+    // on the client it receives (the caller's transaction).
+    mocks.setGroupSeasonDeadline.mockImplementation(
+      async (
+        groupId: string,
+        year: number,
+        deadlineAt: Date,
+        client: DeadlineClient
+      ) => {
+        await client.groupSeason.update({
+          where: { groupId_year: { groupId, year } },
+          data: { deadlineAt },
+        })
+        await client.betGroup.update({
+          where: { id: groupId },
+          data: { deadlineAt },
+        })
+        return { id: 'gs1', deadlineAt }
+      }
+    )
     mocks.tx.groupSeason.update.mockImplementation(
       async ({ data }: { data: { deadlineAt: Date } }) => {
         mocks.state.deadlineAt = data.deadlineAt
@@ -99,6 +124,25 @@ describe('finalizeGroupSeason (#5)', () => {
     expect(errorLog).not.toHaveBeenCalled()
   })
 
+  it('writes deadlines only through setGroupSeasonDeadline, inside the transaction', async () => {
+    await expect(finalizeGroupSeason('admin', 'g1')).rejects.toThrow('boom')
+
+    const calls = mocks.setGroupSeasonDeadline.mock.calls
+    expect(calls).toHaveLength(2)
+
+    // Phase 1: close now (a Date before FUTURE), on the transaction client.
+    const [closeGroupId, closeYear, closeDeadline, closeClient] = calls[0]
+    expect([closeGroupId, closeYear]).toEqual(['g1', 2026])
+    expect(closeDeadline.getTime()).toBeLessThan(FUTURE.getTime())
+    expect(closeClient).toBe(mocks.tx)
+
+    // Undo: previous deadline restored, on the transaction client.
+    expect(calls[1]).toEqual(['g1', 2026, FUTURE, mocks.tx])
+
+    // Every legacy write came from the helper (one per deadline write).
+    expect(mocks.tx.betGroup.update).toHaveBeenCalledTimes(2)
+  })
+
   it('does not reopen if the deadline was changed in the meantime', async () => {
     mocks.tx.$queryRaw.mockResolvedValue([
       {
@@ -110,6 +154,16 @@ describe('finalizeGroupSeason (#5)', () => {
 
     await expect(finalizeGroupSeason('admin', 'g1')).rejects.toThrow('boom')
     expect(mocks.tx.groupSeason.update).toHaveBeenCalledTimes(1) // closing only
+    expect(mocks.setGroupSeasonDeadline).toHaveBeenCalledTimes(1)
+    expect(warnLog).not.toHaveBeenCalled()
+  })
+
+  it('does not touch the deadline when bets were already closed', async () => {
+    const PAST = new Date(Date.now() - 60_000)
+    mocks.ensureGroupSeason.mockResolvedValue({ id: 'gs1', deadlineAt: PAST })
+
+    await expect(finalizeGroupSeason('admin', 'g1')).rejects.toThrow('boom')
+    expect(mocks.setGroupSeasonDeadline).not.toHaveBeenCalled()
     expect(warnLog).not.toHaveBeenCalled()
   })
 })

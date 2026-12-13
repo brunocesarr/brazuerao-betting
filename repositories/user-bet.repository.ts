@@ -2,8 +2,10 @@ import { predictionSchema, userBetPredictionsSchema } from '@/helpers/schemas'
 import { assertGroupMember } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
 import { getGroupDeadline } from '@/repositories/group-season.repository'
-import { getUserGroups } from '@/repositories/user-bet-group.repository'
 import { UserBetDBModel } from '@/types/entities'
+import { Prisma } from '@prisma/client'
+
+type Tx = Prisma.TransactionClient
 
 export class BetDeadlineError extends Error {
   constructor(message = 'Deadline date expired.') {
@@ -77,9 +79,13 @@ export const getUserBetsByGroupId = async (
 }
 
 /**
- * Saves a bet. With `groupId`, for that group only (the user must belong to
- * it and its deadline must be open). Without it, for every group of the user
- * whose deadline is still open. Default bets are always discarded.
+ * Saves a bet.
+ * - With `groupId`: for that group only (the user must belong to it and its
+ *   deadline must be open). The default bet (groupId null) is KEPT, so it
+ *   can still be assigned to the user's other groups.
+ * - Without it: for every approved group of the user whose deadline for
+ *   `season` is still open. These predictions supersede the default bet,
+ *   which is discarded.
  */
 export const createUserBet = async (
   userId: string,
@@ -132,15 +138,12 @@ export const updateGroupIdForDefaultUserBet = async (
         })
       }
 
-      // A bet in this group already exists: it wins and the default is
-      // dropped (same rule as saving a group bet).
+      // A bet in this group already exists: it wins, and the default bet is
+      // kept for the user's other groups (nothing is silently lost).
       const groupBet = await tx.bet.findFirst({
         where: { userId, season, groupId },
       })
-      if (groupBet) {
-        await tx.bet.delete({ where: { id: latest.id } })
-        return parseBetPredictions([groupBet])
-      }
+      if (groupBet) return parseBetPredictions([groupBet])
 
       const updatedBet = await tx.bet.update({
         where: { id: latest.id },
@@ -163,12 +166,9 @@ const handleGroupBet = async (
   await assertGroupMember(userId, groupId)
   await validateGroupDeadline(groupId, validatedData.season)
 
-  // Reads and writes together: no lost default bet, no duplicate row.
+  // Read and write together: no duplicate row. The default bet is not
+  // touched here; it stays available for the user's other groups.
   return prisma.$transaction(async (tx) => {
-    await tx.bet.deleteMany({
-      where: { userId, season: validatedData.season, groupId: null },
-    })
-
     const existingBet = await tx.bet.findFirst({
       where: { userId, season: validatedData.season, groupId },
     })
@@ -202,31 +202,66 @@ const validateGroupDeadline = async (groupId: string, season: number) => {
   }
 }
 
+/**
+ * Groups where the user may still bet for `season`: APPROVED membership
+ * only (pending requests are not members), deadline taken from that
+ * season's GroupSeason (legacy BetGroup fallback, same rule as
+ * getGroupDeadline), and never a group whose season was already finalized.
+ */
+const getOpenGroupIds = async (
+  tx: Tx,
+  userId: string,
+  season: number
+): Promise<string[]> => {
+  const memberships = await tx.userBetGroup.findMany({
+    where: { userId, requestStatus: { status: 'APPROVED' } },
+    select: { groupId: true, group: { select: { deadlineAt: true } } },
+  })
+  if (memberships.length === 0) return []
+
+  const groupSeasons = await tx.groupSeason.findMany({
+    where: {
+      year: season,
+      groupId: { in: memberships.map((membership) => membership.groupId) },
+    },
+    select: { groupId: true, deadlineAt: true, closedAt: true },
+  })
+  const byGroup = new Map(groupSeasons.map((gs) => [gs.groupId, gs]))
+  const now = Date.now()
+
+  return memberships
+    .filter(({ groupId, group }) => {
+      const groupSeason = byGroup.get(groupId)
+      if (groupSeason?.closedAt) return false
+      const deadline = groupSeason?.deadlineAt ?? group.deadlineAt
+      return deadline.getTime() > now
+    })
+    .map(({ groupId }) => groupId)
+}
+
 const updateAndCreateNonExpiredBets = async (
   userId: string,
   season: number,
   predictions: string[]
 ): Promise<UserBetDBModel[]> => {
-  const groups = await getUserGroups(userId)
-
-  const nonExpiredGroupIds = groups
-    .filter((group) => group.deadlineAt.getTime() > Date.now())
-    .map((group) => group.groupId)
-
-  if (nonExpiredGroupIds.length === 0) {
-    throw new BetDeadlineError()
-  }
-
-  // One transaction: if anything fails, the default bet is not lost.
+  // One transaction: if anything fails, the default bet is not lost, and
+  // the open groups are read on the same snapshot that is written.
   return prisma.$transaction(async (tx) => {
+    const openGroupIds = await getOpenGroupIds(tx, userId, season)
+    if (openGroupIds.length === 0) {
+      throw new BetDeadlineError()
+    }
+
+    // These predictions now apply to every open group: they supersede the
+    // default bet.
     await tx.bet.deleteMany({ where: { userId, season, groupId: null } })
 
     const betsToUpdate = await tx.bet.findMany({
-      where: { userId, season, groupId: { in: nonExpiredGroupIds } },
+      where: { userId, season, groupId: { in: openGroupIds } },
       select: { id: true, groupId: true },
     })
     const groupIdsWithBet = new Set(betsToUpdate.map((bet) => bet.groupId))
-    const groupIdsWithoutBet = nonExpiredGroupIds.filter(
+    const groupIdsWithoutBet = openGroupIds.filter(
       (groupId) => !groupIdsWithBet.has(groupId)
     )
 

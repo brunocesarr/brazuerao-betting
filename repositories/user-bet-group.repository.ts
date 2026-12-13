@@ -12,7 +12,10 @@ import {
   getActiveSeasonYear,
   SeasonClosedError,
 } from '@/lib/season'
-import { ensureGroupSeason } from '@/repositories/group-season.repository'
+import {
+  ensureGroupSeason,
+  setGroupSeasonDeadline,
+} from '@/repositories/group-season.repository'
 import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
 
 /** Thrown when a group's bets for the active season are already closed. */
@@ -173,8 +176,6 @@ export const updateBetGroup = async (
 
     const year = await getActiveSeasonYear()
 
-    // Dual-write: the legacy BetGroup.deadlineAt stays in sync until the
-    // column is retired; GroupSeason is the source of truth.
     const [updatedBetGroup, effectiveDeadline, seasonClosedAt] =
       await prisma.$transaction(async (tx) => {
         const groupId = userGroupRelation.groupId
@@ -183,26 +184,23 @@ export const updateBetGroup = async (
         // the other fields still save, the deadline is left as it was.
         const deadlineOpen = current.closedAt === null
 
+        // Single deadline write path: GroupSeason (source of truth) plus
+        // the legacy BetGroup mirror, in this same transaction.
+        const groupSeason = deadlineOpen
+          ? await setGroupSeasonDeadline(groupId, year, deadlineAt, tx)
+          : current
+
         const group = await tx.betGroup.update({
           where: { id: groupId },
           data: {
             name,
             challenge,
-            ...(deadlineOpen ? { deadlineAt } : {}),
             isPrivate,
             allowPublicViewing,
             updatedAt: new Date(),
           },
         })
 
-        if (!deadlineOpen) {
-          return [group, current.deadlineAt, current.closedAt] as const
-        }
-
-        const groupSeason = await tx.groupSeason.update({
-          where: { groupId_year: { groupId, year } },
-          data: { deadlineAt },
-        })
         return [group, groupSeason.deadlineAt, groupSeason.closedAt] as const
       })
 
@@ -257,10 +255,7 @@ export const closeGroupBets = async (
         tx.groupSeason.findUnique({
           where: { groupId_year: { groupId, year } },
         }),
-        tx.betGroup.findUniqueOrThrow({
-          where: { id: groupId },
-          select: { deadlineAt: true },
-        }),
+        tx.betGroup.findUniqueOrThrow({ where: { id: groupId } }),
       ])
 
       // Groups without a season entry yet still use the legacy deadline.
@@ -272,20 +267,10 @@ export const closeGroupBets = async (
         throw new GroupBetsClosedError()
       }
 
-      if (existing) {
-        await tx.groupSeason.update({
-          where: { groupId_year: { groupId, year } },
-          data: { deadlineAt: now },
-        })
-      } else {
-        await ensureGroupSeason(groupId, year, now, tx)
-      }
+      // Creates the entry if missing, sets it and mirrors the legacy column.
+      await setGroupSeasonDeadline(groupId, year, now, tx)
 
-      // Legacy column kept in sync until it is retired.
-      return tx.betGroup.update({
-        where: { id: groupId },
-        data: { deadlineAt: now, updatedAt: now },
-      })
+      return { ...legacy, deadlineAt: now }
     })
 
     return {
@@ -398,6 +383,7 @@ export const createNewBetGroup = async (
     // All or nothing: a failure never leaves a group without its owner,
     // its rules or its season entry.
     const { newGroup, userBetGroup } = await prisma.$transaction(async (tx) => {
+      // The legacy column starts equal to the season deadline below.
       const newGroup = await tx.betGroup.create({
         data: {
           name,

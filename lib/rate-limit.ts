@@ -9,18 +9,26 @@ import { createHash, createHmac } from 'crypto'
  * check keeps the count right across instances, with no new infrastructure.
  * Identifiers (IPs, emails) are stored as keyed hashes, never in plain text.
  *
- * Fails open: if the database call fails, the request is allowed and the
- * error is logged. A limiter problem must not take login down (and login
- * needs the same database anyway).
+ * Database failures are handled per rule (`onDatabaseError`):
+ * - 'memory' (default): degrade to a per-instance in-memory fixed window.
+ *   Weaker than the shared counter, but a brute force during a database
+ *   blip is still slowed down, and legitimate users are not locked out.
+ * - 'open': allow the request (previous behaviour).
+ * - 'closed': deny the request.
+ * Errors are always logged.
  *
  * All timestamps are computed by the database in UTC, so app-server clocks
  * and the session time zone never matter.
  */
 
+export type RateLimitFailureMode = 'memory' | 'open' | 'closed'
+
 export interface RateLimitRule {
   /** Attempts allowed per window. */
   limit: number
   windowSeconds: number
+  /** What to do when the database check fails (default 'memory'). */
+  onDatabaseError?: RateLimitFailureMode
 }
 
 export interface RateLimitResult {
@@ -35,11 +43,23 @@ export interface RateLimitResult {
 /** Every limit in one place. */
 export const RATE_LIMITS = {
   /** Every login attempt from one IP. */
-  loginPerIp: { limit: 20, windowSeconds: 15 * 60 },
+  loginPerIp: {
+    limit: 20,
+    windowSeconds: 15 * 60,
+    onDatabaseError: 'memory',
+  },
   /** Login attempts on one email; cleared after a successful login. */
-  loginPerEmail: { limit: 5, windowSeconds: 15 * 60 },
+  loginPerEmail: {
+    limit: 5,
+    windowSeconds: 15 * 60,
+    onDatabaseError: 'memory',
+  },
   /** Sign-up attempts from one IP. */
-  registerPerIp: { limit: 10, windowSeconds: 60 * 60 },
+  registerPerIp: {
+    limit: 10,
+    windowSeconds: 60 * 60,
+    onDatabaseError: 'memory',
+  },
 } satisfies Record<string, RateLimitRule>
 
 type HeaderBag =
@@ -96,6 +116,78 @@ const allowAll = (rule: RateLimitRule): RateLimitResult => ({
   retryAfterSeconds: 0,
 })
 
+const denyAll = (rule: RateLimitRule): RateLimitResult => ({
+  allowed: false,
+  count: rule.limit + 1,
+  remaining: 0,
+  retryAfterSeconds: Math.min(rule.windowSeconds, 60),
+})
+
+// ============================================================================
+// IN-MEMORY FALLBACK (only used while the database check is failing)
+// ============================================================================
+
+/** Bound on tracked keys so the fallback can never exhaust memory. */
+const MEMORY_MAX_KEYS = 10_000
+
+const memoryWindows = new Map<string, { count: number; expiresAt: number }>()
+
+/** Drops expired windows; if still full, drops the oldest ones. */
+function pruneMemoryWindows(now: number) {
+  memoryWindows.forEach((entry, key) => {
+    if (entry.expiresAt <= now) memoryWindows.delete(key)
+  })
+  while (memoryWindows.size >= MEMORY_MAX_KEYS) {
+    const oldest = memoryWindows.keys().next().value
+    if (oldest === undefined) break
+    memoryWindows.delete(oldest)
+  }
+}
+
+/** Same fixed-window semantics as the SQL upsert, for one instance. */
+function consumeInMemory(
+  key: string,
+  rule: RateLimitRule,
+  now = Date.now()
+): RateLimitResult {
+  let entry = memoryWindows.get(key)
+
+  if (!entry || entry.expiresAt <= now) {
+    if (!entry && memoryWindows.size >= MEMORY_MAX_KEYS) {
+      pruneMemoryWindows(now)
+    }
+    entry = { count: 0, expiresAt: now + rule.windowSeconds * 1000 }
+    memoryWindows.set(key, entry)
+  }
+
+  entry.count += 1
+
+  return {
+    allowed: entry.count <= rule.limit,
+    count: entry.count,
+    remaining: Math.max(0, rule.limit - entry.count),
+    retryAfterSeconds: Math.max(0, Math.ceil((entry.expiresAt - now) / 1000)),
+  }
+}
+
+const onDatabaseFailure = (
+  key: string,
+  rule: RateLimitRule
+): RateLimitResult => {
+  switch (rule.onDatabaseError ?? 'memory') {
+    case 'open':
+      return allowAll(rule)
+    case 'closed':
+      return denyAll(rule)
+    default:
+      return consumeInMemory(key, rule)
+  }
+}
+
+// ============================================================================
+// PUBLIC API
+// ============================================================================
+
 /**
  * Counts one attempt for `identifier` in `scope` and tells whether it is
  * within the limit. A window starts with the first attempt and is not
@@ -142,10 +234,10 @@ export async function consumeRateLimit(
     }
   } catch (error) {
     console.error(
-      `[rate-limit] ${scope}: check failed, allowing request`,
+      `[rate-limit] ${scope}: database check failed, using '${rule.onDatabaseError ?? 'memory'}' fallback`,
       error
     )
-    return allowAll(rule)
+    return onDatabaseFailure(key, rule)
   }
 }
 
@@ -155,10 +247,10 @@ export async function resetRateLimit(
   identifier: string
 ): Promise<void> {
   if (isDisabled()) return
+  const key = keyFor(scope, identifier)
+  memoryWindows.delete(key)
   try {
-    await prisma.rateLimit.deleteMany({
-      where: { key: keyFor(scope, identifier) },
-    })
+    await prisma.rateLimit.deleteMany({ where: { key } })
   } catch (error) {
     console.error(`[rate-limit] ${scope}: reset failed`, error)
   }
@@ -166,6 +258,7 @@ export async function resetRateLimit(
 
 /** Deletes expired counters. Called by the daily cron. */
 export async function purgeExpiredRateLimits(): Promise<number> {
+  pruneMemoryWindows(Date.now())
   try {
     return await prisma.$executeRaw`
       DELETE FROM "RateLimit" WHERE "expiresAt" < (now() AT TIME ZONE 'utc')
