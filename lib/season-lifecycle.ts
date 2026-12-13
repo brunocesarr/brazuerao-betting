@@ -93,7 +93,7 @@ export function isTableComplete(
  * cancelled game does not leave the season LOCKED forever.
  * Override with SEASON_MAX_MISSING_MATCHES.
  */
-function missingMatchesTolerance(year: number, now: Date): number {
+export function missingMatchesTolerance(year: number, now: Date): number {
   const fromEnv = Number.parseInt(process.env.SEASON_MAX_MISSING_MATCHES ?? '')
   if (Number.isInteger(fromEnv) && fromEnv >= 0) return fromEnv
   return now >= startOfYear(year + 1) ? 1 : 0
@@ -132,7 +132,10 @@ export interface CloseSeasonOptions {
    * otherwise the live table.
    */
   standings?: TeamPositionAPIResponse[]
-  /** Skip the status and "table is complete" checks, and allow re-closing. */
+  /**
+   * Skip the status and "table is complete" checks, and allow re-closing.
+   * Also re-scores groups whose admins finalized the season by hand.
+   */
   force?: boolean
   /** Unplayed matches tolerated by the completeness check (default 0). */
   maxMissingMatches?: number
@@ -178,10 +181,18 @@ async function scoringFingerprint(year: number, client: Tx = prisma) {
   ])
 }
 
-/** Scores every group of a season against `table` (read-only). */
-async function scoreSeason(year: number, table: TeamPositionAPIResponse[]) {
+/**
+ * Scores every group of a season against `table` (read-only). Groups whose
+ * admins already finalized the season by hand keep their frozen ranking,
+ * unless `includeManuallyClosed` (forced re-close).
+ */
+async function scoreSeason(
+  year: number,
+  table: TeamPositionAPIResponse[],
+  { includeManuallyClosed = false }: { includeManuallyClosed?: boolean } = {}
+) {
   const groupSeasons = await prisma.groupSeason.findMany({
-    where: { year },
+    where: includeManuallyClosed ? { year } : { year, closedById: null },
     select: { id: true, groupId: true },
   })
   const rankings = await mapLimit(
@@ -258,7 +269,9 @@ export async function closeSeason(
     // Score first (outside the transaction, it is heavy), then verify inside
     // the transaction that nothing it depends on changed meanwhile.
     const fingerprint = await scoringFingerprint(year)
-    const { ids, results } = await scoreSeason(year, table)
+    const { ids, results } = await scoreSeason(year, table, {
+      includeManuallyClosed: force,
+    })
 
     try {
       const closedAt = new Date()
@@ -290,7 +303,11 @@ export async function closeSeason(
           await tx.groupSeasonResult.createMany({ data: results })
           await tx.groupSeason.updateMany({
             where: { id: { in: ids } },
-            data: { closedAt },
+            // A forced re-close also re-scores hand-finalized groups with
+            // the season table, so their manual marks are cleared.
+            data: force
+              ? { closedAt, closedById: null, finalStandings: Prisma.DbNull }
+              : { closedAt },
           })
         },
         {

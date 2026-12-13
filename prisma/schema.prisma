@@ -157,18 +157,24 @@ model Season {
 // of the scoring rules in force that year. BetGroup.deadlineAt is legacy and
 // kept in sync (dual-write) until this table is verified in production.
 model GroupSeason {
-  id            String    @id @default(cuid())
-  groupId       String
-  year          Int
-  deadlineAt    DateTime
-  rulesSnapshot Json // array of rules as scored that year
-  closedAt      DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt @default(now())
+  id             String    @id @default(cuid())
+  groupId        String
+  year           Int
+  deadlineAt     DateTime
+  rulesSnapshot  Json // array of rules as scored that year
+  closedAt       DateTime?
+  // Set when a group admin finalizes the group's season by hand, before the
+  // league-wide close: the table the ranking was scored against, and who did
+  // it. The season close leaves these groups untouched unless forced.
+  // closedById is intentionally not a foreign key (history survives users).
+  finalStandings Json?
+  closedById     String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt @default(now())
 
-  group         BetGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  season        Season    @relation(fields: [year], references: [year], onDelete: Restrict)
-  results       GroupSeasonResult[]
+  group          BetGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  season         Season    @relation(fields: [year], references: [year], onDelete: Restrict)
+  results        GroupSeasonResult[]
 
   @@unique([groupId, year])
   @@index([year])

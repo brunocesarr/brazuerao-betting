@@ -102,6 +102,11 @@ export interface UserBetGroup {
    * promote/demote admins and delete the group.
    */
   isOwner?: boolean
+  /**
+   * When the group's active season was finalized (ranking frozen);
+   * null/undefined while it is still open.
+   */
+  seasonClosedAt?: Date | string | null
 }
 
 /**

@@ -22,7 +22,7 @@ interface MyGroupRequestTableProps {
     >,
     rules: string[]
   ) => void
-  /** Receives the updated group after its bets are closed. */
+  /** Receives the updated group after its bets are closed or finalized. */
   onGroupChange?: (group: UserBetGroup) => void
 }
 
@@ -137,6 +137,7 @@ export default function MyGroupRequestTable({
     getCurrentRequests,
     handleCurrentRequest,
     closeGroupBets,
+    finalizeGroupSeason,
     setGroupAdmin,
   } = useAuth()
   const { year: seasonYear, season } = useSeason()
@@ -146,6 +147,7 @@ export default function MyGroupRequestTable({
   const [isLoading, setIsLoading] = useState(true)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [isClosingBets, setIsClosingBets] = useState(false)
+  const [isFinalizing, setIsFinalizing] = useState(false)
   const [isOpenEditModal, setIsOpenEditModal] = useState(false)
 
   const viewerId = userBetGroup.userId
@@ -290,7 +292,7 @@ export default function MyGroupRequestTable({
     const confirmed = await confirm({
       title: makeAdmin ? 'Tornar Administrador' : 'Remover Administrador',
       message: makeAdmin
-        ? `${request.username} poderá aprovar e remover participantes, editar o grupo e encerrar as apostas. Deseja continuar?`
+        ? `${request.username} poderá aprovar e remover participantes, editar o grupo, encerrar as apostas e finalizar o bolão. Deseja continuar?`
         : `${request.username} deixará de administrar o grupo. Deseja continuar?`,
       confirmText: 'Confirmar',
       cancelText: 'Cancelar',
@@ -326,6 +328,52 @@ export default function MyGroupRequestTable({
       }
     } finally {
       setIsClosingBets(false)
+    }
+  }
+
+  /**
+   * Finalize the group's season: freeze the current ranking as the final
+   * ranking of the year. Asks again when the league is not over yet.
+   */
+  const handleFinalizeSeason = async () => {
+    const confirmed = await confirm({
+      title: `Finalizar bolão ${seasonYear}`,
+      message: `O ranking atual do grupo ${userBetGroup.name} será salvo como o ranking final de ${seasonYear} e não poderá mais ser alterado. As apostas do grupo também serão encerradas. Deseja continuar?`,
+      confirmText: 'Finalizar',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+    })
+
+    if (!confirmed) return
+
+    setIsFinalizing(true)
+    try {
+      let result = await finalizeGroupSeason(userBetGroup.groupId)
+
+      if (result && !result.ok && result.code === 'TABLE_INCOMPLETE') {
+        setIsFinalizing(false)
+        const forceIt = await confirm({
+          title: 'Brasileirão ainda em andamento',
+          message: `${result.error} Se finalizar agora, o ranking final do grupo será calculado com a tabela atual e não mudará com os próximos jogos. Finalizar mesmo assim?`,
+          confirmText: 'Finalizar mesmo assim',
+          cancelText: 'Cancelar',
+          variant: 'danger',
+        })
+        if (!forceIt) return
+
+        setIsFinalizing(true)
+        result = await finalizeGroupSeason(userBetGroup.groupId, true)
+      }
+
+      if (result?.ok) {
+        onGroupChange?.({
+          ...userBetGroup,
+          deadlineAt: new Date(result.deadlineAt),
+          seasonClosedAt: result.closedAt,
+        })
+      }
+    } finally {
+      setIsFinalizing(false)
     }
   }
 
@@ -437,14 +485,21 @@ export default function MyGroupRequestTable({
   const pendingRequests = requests.filter(isRequestPending)
   const deadline = new Date(userBetGroup.deadlineAt)
   const isDeadlinePassed = deadline.getTime() <= Date.now()
-  // The server only closes bets while the active season takes bets
-  // (OPEN/LOCKED); FINISHED or UPCOMING would answer 409.
-  const isSeasonNotWritable =
-    season?.status === 'FINISHED' || season?.status === 'UPCOMING'
-  const canCloseBets = !isDeadlinePassed && !isSeasonNotWritable
-  const isBusy = pendingAction !== null || isClosingBets
+  const seasonClosedAt = userBetGroup.seasonClosedAt
+    ? new Date(userBetGroup.seasonClosedAt)
+    : null
+  // The server only acts while the active season is OPEN or LOCKED.
+  const isSeasonActive =
+    season?.status === 'OPEN' || season?.status === 'LOCKED'
+  const isFinalized = seasonClosedAt !== null || season?.status === 'FINISHED'
+  const canFinalize = isSeasonActive && !isFinalized
+  const canCloseBets = isSeasonActive && !isFinalized && !isDeadlinePassed
+  const isBusy = pendingAction !== null || isClosingBets || isFinalizing
 
   const betsStatusMessage = () => {
+    if (seasonClosedAt) {
+      return `Bolão ${seasonYear} finalizado em ${seasonClosedAt.toLocaleDateString('pt-BR', DATE_TIME_FORMAT)}.`
+    }
     if (season?.status === 'FINISHED') {
       return `A temporada ${seasonYear} foi encerrada.`
     }
@@ -452,7 +507,7 @@ export default function MyGroupRequestTable({
       return `As apostas da temporada ${seasonYear} ainda não foram abertas.`
     }
     if (isDeadlinePassed) {
-      return `Apostas da temporada ${seasonYear} encerradas em ${deadline.toLocaleDateString('pt-BR', DATE_TIME_FORMAT)}. Para reabrir, edite o prazo do grupo.`
+      return `Apostas da temporada ${seasonYear} encerradas em ${deadline.toLocaleDateString('pt-BR', DATE_TIME_FORMAT)}.`
     }
     return `Aceitando apostas da temporada ${seasonYear} até ${deadline.toLocaleDateString('pt-BR', DATE_TIME_FORMAT)}.`
   }
@@ -473,6 +528,26 @@ export default function MyGroupRequestTable({
           </p>
         </div>
         <div className="flex flex-col gap-2 md:flex-row md:items-start">
+          <Button
+            className="text-xs font-medium"
+            type="button"
+            variant="primary"
+            onClick={handleFinalizeSeason}
+            disabled={!canFinalize || isBusy}
+            title={
+              canFinalize
+                ? `Salvar o ranking atual como ranking final de ${seasonYear}`
+                : `O bolão ${seasonYear} já foi finalizado`
+            }
+          >
+            {isFinalizing ? (
+              <InProgress label="Finalizando..." />
+            ) : isFinalized ? (
+              `🏆 Bolão ${seasonYear} finalizado`
+            ) : (
+              `🏆 Finalizar bolão ${seasonYear}`
+            )}
+          </Button>
           <Button
             className="text-xs font-medium"
             type="button"
@@ -507,7 +582,16 @@ export default function MyGroupRequestTable({
           </Button>
         </div>
       </div>
-      <p className="mt-1 text-sm font-thin text-gray-600">
+
+      {seasonClosedAt && (
+        <div className="mt-3 rounded-md bg-green-50 p-3 text-sm text-green-800">
+          🏆 O ranking final de {seasonYear} deste grupo está salvo e pode ser
+          consultado no ranking e no histórico do grupo, selecionando a
+          temporada {seasonYear}.
+        </div>
+      )}
+
+      <p className="mt-2 text-sm font-thin text-gray-600">
         Aceite ou rejeite participantes para o seu grupo. Você pode também
         remover, caso precise.
         {viewerIsOwner &&

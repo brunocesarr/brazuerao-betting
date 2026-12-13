@@ -13,6 +13,8 @@ import {
   closeGroupBets as closeGroupBetsRequest,
   createNewBetGroup,
   deleteBetGroup,
+  finalizeGroupSeason as finalizeGroupSeasonRequest,
+  FinalizeGroupSeasonResponse,
   getBetGroupsByUserId,
   getCurrentRequestByBetGroup,
   getUserInfo,
@@ -55,6 +57,14 @@ interface AuthContextType {
   deleteGroup: (groupId: string) => Promise<boolean>
   joinGroup: (groupId: string) => Promise<boolean>
   closeGroupBets: (groupId: string) => Promise<UserBetGroup | null>
+  /**
+   * Freezes the group's ranking for the active season. Returns the outcome;
+   * a TABLE_INCOMPLETE result is not toasted, so the UI can ask to force.
+   */
+  finalizeGroupSeason: (
+    groupId: string,
+    force?: boolean
+  ) => Promise<FinalizeGroupSeasonResponse | null>
 
   // Request Management
   getCurrentRequests: (groupId: string) => Promise<CurrentRequestBetGroup[]>
@@ -105,6 +115,7 @@ const ERROR_MESSAGES = {
   DELETE_GROUP: 'Falha ao deletar o grupo.',
   JOIN_GROUP: 'Falha ao incluir no grupo.',
   CLOSE_BETS: 'Falha ao encerrar as apostas do grupo.',
+  FINALIZE_SEASON: 'Falha ao finalizar o bolão do grupo.',
   FETCH_REQUESTS: 'Falha ao obter dados dos participantes do grupo.',
   HANDLE_REQUEST: 'Falha ao processar solicitação.',
   SET_ADMIN: 'Falha ao alterar o administrador do grupo.',
@@ -457,6 +468,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   )
 
+  /**
+   * Finalize the group's active season (freeze its final ranking).
+   * Keeps the admin panel mounted (no global loading state).
+   */
+  const finalizeGroupSeason = useCallback(
+    async (
+      groupId: string,
+      force = false
+    ): Promise<FinalizeGroupSeasonResponse | null> => {
+      try {
+        const result = await finalizeGroupSeasonRequest(groupId, force)
+
+        if (result.ok) {
+          setUserGroups((prev) =>
+            prev.map((group) =>
+              group.groupId === groupId
+                ? {
+                    ...group,
+                    deadlineAt: new Date(result.deadlineAt),
+                    seasonClosedAt: result.closedAt,
+                  }
+                : group
+            )
+          )
+
+          showToast({
+            type: 'success',
+            message: `Bolão ${result.year} finalizado. Ranking final salvo com ${result.participants} participante(s).`,
+          })
+        } else if (result.code !== 'TABLE_INCOMPLETE') {
+          // TABLE_INCOMPLETE is handled by the caller (asks to force).
+          showToast({ type: 'error', message: result.error })
+        }
+
+        return result
+      } catch (err) {
+        handleError(err, ERROR_MESSAGES.FINALIZE_SEASON)
+        return null
+      }
+    },
+    [showToast]
+  )
+
   // ============================================================================
   // REQUEST MANAGEMENT
   // ============================================================================
@@ -630,6 +684,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       deleteGroup,
       joinGroup,
       closeGroupBets,
+      finalizeGroupSeason,
       getCurrentRequests,
       handleCurrentRequest,
       setGroupAdmin,
@@ -646,6 +701,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       deleteGroup,
       joinGroup,
       closeGroupBets,
+      finalizeGroupSeason,
       getCurrentRequests,
       handleCurrentRequest,
       setGroupAdmin,

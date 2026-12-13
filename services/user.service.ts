@@ -11,6 +11,24 @@ import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
 
 const API_SOURCE = 'Brazuerao API'
 
+/** Result of finalizing a group's season ("finalizar o bolão"). */
+export type FinalizeGroupSeasonResponse =
+  | {
+      ok: true
+      year: number
+      participants: number
+      closedAt: string
+      deadlineAt: string
+      partialTable: boolean
+    }
+  | {
+      ok: false
+      /** SEASON_NOT_STARTED | ALREADY_FINALIZED | NO_TABLE | TABLE_INCOMPLETE */
+      code?: string
+      error: string
+      missingMatches?: number
+    }
+
 /**
  * Fetches current user info from the Brazuerão API
  */
@@ -131,6 +149,41 @@ async function closeGroupBets(groupId: string) {
 }
 
 /**
+ * Finalize the group's active season: freezes its ranking as the final
+ * ranking of the year (group admins). `force` finalizes even with an
+ * incomplete league table.
+ */
+async function finalizeGroupSeason(
+  groupId: string,
+  force = false
+): Promise<FinalizeGroupSeasonResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.post(
+      `/user/groups/${groupId}/finalize`,
+      { force }
+    )
+
+    // The client does not throw on 4xx/5xx: read the outcome from the body.
+    if (data?.finalized) {
+      return {
+        ok: true as const,
+        year: data.year,
+        participants: data.participants,
+        closedAt: data.closedAt,
+        deadlineAt: data.deadlineAt,
+        partialTable: !!data.partialTable,
+      }
+    }
+    return {
+      ok: false as const,
+      code: data?.code,
+      error: data?.error ?? 'Falha ao finalizar o bolão do grupo.',
+      missingMatches: data?.missingMatches,
+    }
+  }, `${API_SOURCE}/user/groups/${groupId}/finalize`)
+}
+
+/**
  * Promote a member to admin or demote an admin (group owner only)
  */
 async function setGroupAdmin(
@@ -156,6 +209,14 @@ async function setGroupAdmin(
 async function getCurrentRequestByBetGroup(groupId: string) {
   return withAPIErrorHandling(async () => {
     const { data } = await appBrazuerao.get(`/user/groups/${groupId}/requests`)
+
+    // The client does not throw on 4xx/5xx: an error body has no `requests`.
+    if (!Array.isArray(data?.requests)) {
+      throw new Error(
+        data?.error ?? 'Falha ao obter dados dos participantes do grupo.'
+      )
+    }
+
     return data.requests as CurrentRequestBetGroup[]
   }, `${API_SOURCE}/user/groups/${groupId}/requests`)
 }
@@ -212,6 +273,7 @@ export {
   createNewBetGroup,
   createNewUser,
   deleteBetGroup,
+  finalizeGroupSeason,
   getBetGroupsByUserId,
   getCurrentRequestByBetGroup,
   getUserInfo,
