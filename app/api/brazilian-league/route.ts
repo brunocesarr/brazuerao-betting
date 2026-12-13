@@ -1,10 +1,14 @@
 import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { NextResponse } from 'next/server'
 
+const ALLOWED_ORIGIN =
+  process.env.NEXT_PUBLIC_APP_URL ?? 'https://brazuerao-betting.vercel.app'
+
 const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  Vary: 'Origin',
 }
 
 export async function GET() {
@@ -18,16 +22,21 @@ export async function GET() {
       )
     }
 
-    return NextResponse.json(table)
+    return NextResponse.json(table, {
+      headers: {
+        ...CORS_HEADERS,
+        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+      },
+    })
   } catch (error) {
-    console.error(error)
+    console.error('[brazilian-league]', error)
     return NextResponse.json(
-      { message: 'Internal Error', Error: (error as Error).message },
+      { message: 'Internal Error' },
       { status: 500, headers: CORS_HEADERS }
     )
   }
 }
 
 export async function OPTIONS() {
-  return new Response(null, { status: 200, headers: CORS_HEADERS })
+  return new Response(null, { status: 204, headers: CORS_HEADERS })
 }

@@ -1,4 +1,4 @@
-import { rejectUnlessAuthorized } from '@/lib/admin-auth'
+import { rejectUnlessAdmin } from '@/lib/admin-auth'
 import { rolloverSeason } from '@/lib/season-lifecycle'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -13,12 +13,15 @@ const bodySchema = z
   })
   .strict()
 
-/** Manual override: open the season after `year` and carry groups over. */
+/**
+ * Manual override: open the season after `year` and carry groups over.
+ * ADMIN_SECRET or ROOT session.
+ */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ year: string }> }
 ) {
-  const rejected = rejectUnlessAuthorized(request)
+  const rejected = await rejectUnlessAdmin(request)
   if (rejected) return rejected
 
   const year = parseInt((await params).year)

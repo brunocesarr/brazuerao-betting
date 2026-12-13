@@ -1,4 +1,5 @@
 import { authOptions } from '@/lib/auth'
+import { GroupForbiddenError } from '@/lib/group-roles'
 import {
   getWritableSeasonYear,
   resolveSeasonYear,
@@ -9,10 +10,67 @@ import {
   existsUser,
   getUserBets,
 } from '@/repositories/brazuerao.repository'
-import { updateGroupIdForDefaultUserBet } from '@/repositories/user-bet.repository'
+import {
+  BetDeadlineError,
+  DefaultBetNotFoundError,
+  updateGroupIdForDefaultUserBet,
+} from '@/repositories/user-bet.repository'
 import { UserBetAPIResponse } from '@/types/api'
 import { getServerSession } from 'next-auth'
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+
+const MAX_TEAMS = 30
+
+const postBodySchema = z.object({
+  predictions: z
+    .array(z.string().trim().min(1))
+    .min(1)
+    .max(MAX_TEAMS)
+    .refine((teams) => new Set(teams).size === teams.length, {
+      message: 'Cada time só pode aparecer uma vez',
+    }),
+  groupId: z.string().min(1).nullable().optional(),
+})
+
+const patchBodySchema = z.object({
+  groupId: z.string().min(1),
+})
+
+const invalidBody = (error: z.ZodError) =>
+  NextResponse.json(
+    { error: 'Dados inválidos', details: error.issues },
+    { status: 400 }
+  )
+
+/** Maps domain errors to HTTP responses; null means "unexpected". */
+const knownErrorResponse = (error: unknown) => {
+  if (error instanceof SeasonClosedError) {
+    return NextResponse.json(
+      { error: 'A temporada está encerrada para apostas' },
+      { status: 409 }
+    )
+  }
+  if (error instanceof BetDeadlineError) {
+    return NextResponse.json(
+      { error: 'O prazo de apostas deste grupo foi encerrado' },
+      { status: 409 }
+    )
+  }
+  if (error instanceof GroupForbiddenError) {
+    return NextResponse.json(
+      { error: 'Você não participa deste grupo' },
+      { status: 403 }
+    )
+  }
+  if (error instanceof DefaultBetNotFoundError) {
+    return NextResponse.json(
+      { error: 'Nenhuma aposta padrão encontrada' },
+      { status: 404 }
+    )
+  }
+  return null
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -49,8 +107,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
     }
 
-    const body = await request.json()
-    const { predictions, groupId } = body
+    const body = postBodySchema.safeParse(
+      await request.json().catch(() => null)
+    )
+    if (!body.success) return invalidBody(body.error)
+
+    const { predictions, groupId } = body.data
     // Writes always target the active season; the client does not choose it.
     const season = await getWritableSeasonYear()
 
@@ -62,21 +124,15 @@ export async function POST(request: NextRequest) {
     const bet = await createUserBet(
       session.user.id,
       predictions,
-      groupId,
+      groupId ?? null,
       season
     )
     return NextResponse.json({ bet })
   } catch (error) {
     console.error('Erro ao salvar aposta:', error)
-    if (error instanceof SeasonClosedError) {
-      return NextResponse.json(
-        { error: 'A temporada está encerrada para apostas' },
-        { status: 409 }
-      )
-    }
-    return NextResponse.json(
-      { error: 'Falha ao salvar aposta' },
-      { status: 500 }
+    return (
+      knownErrorResponse(error) ??
+      NextResponse.json({ error: 'Falha ao salvar aposta' }, { status: 500 })
     )
   }
 }
@@ -89,8 +145,11 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
     }
 
-    const body = await request.json()
-    const { groupId } = body
+    const body = patchBodySchema.safeParse(
+      await request.json().catch(() => null)
+    )
+    if (!body.success) return invalidBody(body.error)
+
     const season = await getWritableSeasonYear()
 
     const existingUser = await existsUser({ id: session.user.id })
@@ -100,21 +159,18 @@ export async function PATCH(request: NextRequest) {
 
     const bet = await updateGroupIdForDefaultUserBet(
       session.user.id,
-      groupId,
+      body.data.groupId,
       season
     )
     return NextResponse.json({ bet })
   } catch (error) {
     console.error('Erro ao atualizar a aposta:', error)
-    if (error instanceof SeasonClosedError) {
-      return NextResponse.json(
-        { error: 'A temporada está encerrada para apostas' },
-        { status: 409 }
+    return (
+      knownErrorResponse(error) ??
+      NextResponse.json(
+        { error: 'Falha ao atualizar a aposta' },
+        { status: 500 }
       )
-    }
-    return NextResponse.json(
-      { error: 'Falha ao atualizar a aposta' },
-      { status: 500 }
     )
   }
 }

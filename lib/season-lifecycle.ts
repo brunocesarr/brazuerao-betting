@@ -2,6 +2,7 @@ import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeason } from '@/lib/season'
 import { getLiveStandings, isPreviousSeasonTable } from '@/lib/standings'
+import { zonedDateTimeToUtc } from '@/lib/timezone'
 import { computeLeaderboard } from '@/repositories/brazuerao.repository'
 import { buildRulesSnapshot } from '@/repositories/group-season.repository'
 import { TeamPositionAPIResponse } from '@/types/api'
@@ -10,25 +11,42 @@ import { Prisma } from '@prisma/client'
 /**
  * Season lifecycle: LOCKED -> (close) FINISHED -> (rollover) next year OPEN.
  * Every step is idempotent so the cron can safely run daily and a manual
- * override can be repeated.
+ * override can be repeated. Concurrent runs are serialized with a row lock
+ * on the Season being changed.
  */
 
-/** Default bets deadline for a new season: Jan 28, 17:59:59 BRT. */
+type Tx = Prisma.TransactionClient | typeof prisma
+
+/** Default bets deadline for a new season: Jan 28, 17:59:59 Brasília time. */
 const defaultBetsCloseAt = (year: number) =>
-  new Date(`${year}-01-28T20:59:59.000Z`)
+  zonedDateTimeToUtc({
+    year,
+    month: 1,
+    day: 28,
+    hour: 17,
+    minute: 59,
+    second: 59,
+  })
+
+/** Midnight of Jan 1 in Brasília time. */
+const startOfYear = (year: number) =>
+  zonedDateTimeToUtc({ year, month: 1, day: 1 })
 
 /** Generous limits: closing and rollover write rows for every group. */
 const TX_OPTIONS = { timeout: 60_000, maxWait: 10_000 }
+
+/** Close retries when bets/memberships change while scoring. */
+const CLOSE_MAX_ATTEMPTS = 3
 
 /**
  * Earliest moment the cron may close a season on its own. The Brasileirão
  * ends around December 10; a finished-looking table before November can only
  * be a stale one.
  */
-const autoCloseNotBefore = (year: number) => new Date(Date.UTC(year, 10, 1))
+const autoCloseNotBefore = (year: number) =>
+  zonedDateTimeToUtc({ year, month: 11, day: 1 })
 
-/** Groups scored or snapshotted at once: bounded so a big close never
- * floods the database connection pool. */
+/** Groups scored at once: bounded so a big close never floods the pool. */
 const CONCURRENCY = 5
 
 /** `Promise.all(items.map(fn))` with at most `limit` calls in flight. */
@@ -44,12 +62,46 @@ async function mapLimit<T, R>(
   return results
 }
 
-/** A round-robin table is final when every team has played 2 * (n - 1). */
-export function isTableComplete(table: TeamPositionAPIResponse[]): boolean {
+/**
+ * A round-robin table is final when every team has played 2 * (n - 1).
+ *
+ * `maxMissingMatches` tolerates matches that were never played (e.g. a
+ * cancelled game): each team may be short by at most that many matches and
+ * at most `2 * maxMissingMatches` teams may be short at all.
+ */
+export function isTableComplete(
+  table: TeamPositionAPIResponse[],
+  maxMissingMatches = 0
+): boolean {
   if (table.length < 2) return false
   const rounds = 2 * (table.length - 1)
-  return table.every((team) => team.played === rounds)
+  let teamsShort = 0
+
+  for (const team of table) {
+    if (team.played > rounds) return false
+    const missing = rounds - team.played
+    if (missing > maxMissingMatches) return false
+    if (missing > 0) teamsShort++
+  }
+
+  return teamsShort <= 2 * maxMissingMatches
 }
+
+/**
+ * Matches tolerated as missing when auto-closing. Strict during the season
+ * year; from Jan 1 of the next year one unplayed match is accepted, so a
+ * cancelled game does not leave the season LOCKED forever.
+ * Override with SEASON_MAX_MISSING_MATCHES.
+ */
+function missingMatchesTolerance(year: number, now: Date): number {
+  const fromEnv = Number.parseInt(process.env.SEASON_MAX_MISSING_MATCHES ?? '')
+  if (Number.isInteger(fromEnv) && fromEnv >= 0) return fromEnv
+  return now >= startOfYear(year + 1) ? 1 : 0
+}
+
+/** Serializes lifecycle changes on one season row (released on commit). */
+const lockSeasonRow = (tx: Prisma.TransactionClient, year: number) =>
+  tx.$queryRaw`SELECT "year" FROM "Season" WHERE "year" = ${year} FOR UPDATE`
 
 // ============================================================================
 // LOCK
@@ -82,11 +134,85 @@ export interface CloseSeasonOptions {
   standings?: TeamPositionAPIResponse[]
   /** Skip the status and "table is complete" checks, and allow re-closing. */
   force?: boolean
+  /** Unplayed matches tolerated by the completeness check (default 0). */
+  maxMissingMatches?: number
 }
 
 export type CloseSeasonResult =
   | { closed: true; year: number; groups: number; results: number }
   | { closed: false; year: number; reason: 'already-closed' }
+
+class AlreadyClosedError extends Error {}
+class StaleScoringError extends Error {}
+
+/**
+ * Cheap fingerprint of everything a ranking depends on. If it changes
+ * between scoring and writing, the close is retried with fresh data.
+ */
+async function scoringFingerprint(year: number, client: Tx = prisma) {
+  const [bets, memberships, groupSeasons] = await Promise.all([
+    client.bet.aggregate({
+      where: { season: year, groupId: { not: null } },
+      _count: { _all: true },
+      _max: { updatedAt: true },
+    }),
+    client.userBetGroup.aggregate({
+      where: { group: { groupSeasons: { some: { year } } } },
+      _count: { _all: true },
+      _max: { updatedAt: true },
+    }),
+    client.groupSeason.aggregate({
+      where: { year },
+      _count: { _all: true },
+      _max: { updatedAt: true },
+    }),
+  ])
+
+  return JSON.stringify([
+    bets._count._all,
+    bets._max.updatedAt?.toISOString() ?? null,
+    memberships._count._all,
+    memberships._max.updatedAt?.toISOString() ?? null,
+    groupSeasons._count._all,
+    groupSeasons._max.updatedAt?.toISOString() ?? null,
+  ])
+}
+
+/** Scores every group of a season against `table` (read-only). */
+async function scoreSeason(year: number, table: TeamPositionAPIResponse[]) {
+  const groupSeasons = await prisma.groupSeason.findMany({
+    where: { year },
+    select: { id: true, groupId: true },
+  })
+  const rankings = await mapLimit(
+    groupSeasons,
+    CONCURRENCY,
+    async (groupSeason) => ({
+      groupSeasonId: groupSeason.id,
+      rows: await computeLeaderboard(groupSeason.groupId, year, table),
+    })
+  )
+
+  const results = rankings.flatMap(({ groupSeasonId, rows }) =>
+    rows.map((row, index) => ({
+      groupSeasonId,
+      userId: row.userId,
+      username: row.username,
+      position: row.position,
+      sortOrder: index,
+      totalScore: row.totalScore,
+      score: row.score,
+      predictions: row.predictions,
+    }))
+  )
+
+  return { ids: groupSeasons.map((groupSeason) => groupSeason.id), results }
+}
+
+const isRetryable = (error: unknown) =>
+  error instanceof StaleScoringError ||
+  (error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2034') // serialization failure / write conflict
 
 /**
  * Freezes a season: stores the final table, writes every group's ranking to
@@ -94,7 +220,7 @@ export type CloseSeasonResult =
  */
 export async function closeSeason(
   year: number,
-  { standings, force = false }: CloseSeasonOptions = {}
+  { standings, force = false, maxMissingMatches = 0 }: CloseSeasonOptions = {}
 ): Promise<CloseSeasonResult> {
   const season = await prisma.season.findUnique({ where: { year } })
   if (!season) throw new Error(`Season ${year} not found`)
@@ -110,10 +236,13 @@ export async function closeSeason(
 
   const stored = season.finalStandings as TeamPositionAPIResponse[] | null
   const table =
-    standings ?? (Array.isArray(stored) ? stored : await fetchGloboStandings())
+    standings ??
+    (Array.isArray(stored)
+      ? stored
+      : await fetchGloboStandings({ fresh: true }))
 
   if (!force) {
-    if (!isTableComplete(table)) {
+    if (!isTableComplete(table, maxMissingMatches)) {
       throw new Error(
         `Season ${year} table is not final yet (not every team has played all rounds)`
       )
@@ -125,60 +254,64 @@ export async function closeSeason(
     }
   }
 
-  // Score everything first (read-only) so the write transaction stays short.
-  const groupSeasons = await prisma.groupSeason.findMany({
-    where: { year },
-    select: { id: true, groupId: true },
-  })
-  const rankings = await mapLimit(
-    groupSeasons,
-    CONCURRENCY,
-    async (groupSeason) => ({
-      groupSeasonId: groupSeason.id,
-      rows: await computeLeaderboard(groupSeason.groupId, year, table),
-    })
-  )
+  for (let attempt = 1; ; attempt++) {
+    // Score first (outside the transaction, it is heavy), then verify inside
+    // the transaction that nothing it depends on changed meanwhile.
+    const fingerprint = await scoringFingerprint(year)
+    const { ids, results } = await scoreSeason(year, table)
 
-  const ids = groupSeasons.map((groupSeason) => groupSeason.id)
-  const results = rankings.flatMap(({ groupSeasonId, rows }) =>
-    rows.map((row, index) => ({
-      groupSeasonId,
-      userId: row.userId,
-      username: row.username,
-      position: row.position,
-      sortOrder: index,
-      totalScore: row.totalScore,
-      score: row.score,
-      predictions: row.predictions,
-    }))
-  )
+    try {
+      const closedAt = new Date()
+      await prisma.$transaction(
+        async (tx) => {
+          await lockSeasonRow(tx, year)
 
-  // A fixed handful of statements, whatever the number of groups.
-  const closedAt = new Date()
-  await prisma.$transaction(async (tx) => {
-    await tx.season.update({
-      where: { year },
-      data: {
-        status: 'FINISHED',
-        finalStandings: table as unknown as Prisma.InputJsonValue,
-        closedAt,
-      },
-    })
-    await tx.groupSeasonResult.deleteMany({
-      where: { groupSeasonId: { in: ids } },
-    })
-    await tx.groupSeasonResult.createMany({ data: results })
-    await tx.groupSeason.updateMany({
-      where: { id: { in: ids } },
-      data: { closedAt },
-    })
-  }, TX_OPTIONS)
+          const current = await tx.season.findUniqueOrThrow({
+            where: { year },
+          })
+          if (current.status === 'FINISHED' && !force) {
+            throw new AlreadyClosedError()
+          }
+          if ((await scoringFingerprint(year, tx)) !== fingerprint) {
+            throw new StaleScoringError()
+          }
 
-  return {
-    closed: true,
-    year,
-    groups: groupSeasons.length,
-    results: results.length,
+          await tx.season.update({
+            where: { year },
+            data: {
+              status: 'FINISHED',
+              finalStandings: table as unknown as Prisma.InputJsonValue,
+              closedAt,
+            },
+          })
+          await tx.groupSeasonResult.deleteMany({
+            where: { groupSeasonId: { in: ids } },
+          })
+          await tx.groupSeasonResult.createMany({ data: results })
+          await tx.groupSeason.updateMany({
+            where: { id: { in: ids } },
+            data: { closedAt },
+          })
+        },
+        {
+          ...TX_OPTIONS,
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        }
+      )
+
+      return { closed: true, year, groups: ids.length, results: results.length }
+    } catch (error) {
+      if (error instanceof AlreadyClosedError) {
+        return { closed: false, year, reason: 'already-closed' }
+      }
+      if (isRetryable(error) && attempt < CLOSE_MAX_ATTEMPTS) {
+        console.warn(
+          `[season] close ${year}: data changed while scoring, retrying (${attempt})`
+        )
+        continue
+      }
+      throw error
+    }
   }
 }
 
@@ -202,39 +335,48 @@ export interface RolloverResult {
 /**
  * Opens the season after `fromYear` and carries every group that took part
  * over to it (members are not per season, so they carry automatically).
- * Re-running only fills in groups that are still missing.
+ * Re-running only fills in groups that are still missing. Reads and writes
+ * happen in one transaction, so rule snapshots can never be stale.
  */
 export async function rolloverSeason(
   fromYear: number,
   { betsCloseAt, force = false }: RolloverOptions = {}
 ): Promise<RolloverResult> {
-  const from = await prisma.season.findUnique({ where: { year: fromYear } })
-  if (!from) throw new Error(`Season ${fromYear} not found`)
-  if (from.status !== 'FINISHED' && !force) {
-    throw new Error(`Season ${fromYear} must be closed before rolling over`)
-  }
-
   const year = fromYear + 1
 
-  // Reads first, outside the transaction: which groups still need a row,
-  // and the rules each of them carries into the new season.
-  const [participants, alreadyCarried] = await Promise.all([
-    prisma.groupSeason.findMany({
-      where: { year: fromYear },
-      select: { groupId: true },
-    }),
-    prisma.groupSeason.findMany({ where: { year }, select: { groupId: true } }),
-  ])
-  const carriedIds = new Set(alreadyCarried.map((row) => row.groupId))
-  const missing = participants
-    .map((row) => row.groupId)
-    .filter((groupId) => !carriedIds.has(groupId))
-  const snapshots = await mapLimit(missing, CONCURRENCY, async (groupId) => ({
-    groupId,
-    rulesSnapshot: await buildRulesSnapshot(groupId),
-  }))
-
   return prisma.$transaction(async (tx) => {
+    await lockSeasonRow(tx, fromYear)
+
+    const from = await tx.season.findUnique({ where: { year: fromYear } })
+    if (!from) throw new Error(`Season ${fromYear} not found`)
+    if (from.status !== 'FINISHED' && !force) {
+      throw new Error(`Season ${fromYear} must be closed before rolling over`)
+    }
+
+    const [participants, alreadyCarried] = await Promise.all([
+      tx.groupSeason.findMany({
+        where: { year: fromYear },
+        select: { groupId: true },
+      }),
+      tx.groupSeason.findMany({ where: { year }, select: { groupId: true } }),
+    ])
+    const carriedIds = new Set(alreadyCarried.map((row) => row.groupId))
+    const missing = participants
+      .map((row) => row.groupId)
+      .filter((groupId) => !carriedIds.has(groupId))
+
+    // Sequential on purpose: one transaction connection.
+    const snapshots: {
+      groupId: string
+      rulesSnapshot: Prisma.InputJsonValue
+    }[] = []
+    for (const groupId of missing) {
+      snapshots.push({
+        groupId,
+        rulesSnapshot: await buildRulesSnapshot(groupId, tx),
+      })
+    }
+
     const existing = await tx.season.findUnique({ where: { year } })
     const seasonCreated = !existing
     const season = existing
@@ -319,21 +461,25 @@ export async function runSeasonCron(now = new Date()): Promise<CronReport> {
     return report
   }
 
+  const maxMissingMatches = missingMatchesTolerance(active.year, now)
+
   // Empty while the source still shows the previous season's table.
-  const table = await getLiveStandings(active.year)
-  if (!isTableComplete(table)) {
+  const table = await getLiveStandings(active.year, { fresh: true })
+  if (!isTableComplete(table, maxMissingMatches)) {
     report.action = 'waiting-for-final-table'
-    if (now.getFullYear() > active.year) {
-      // The source rolled over to a new season before we froze this one.
+    if (now >= startOfYear(active.year + 1)) {
       report.warning =
-        `Season ${active.year} is still LOCKED in ${now.getFullYear()} and the ` +
+        `Season ${active.year} is still LOCKED after the year ended and the ` +
         `live table is not final. Close it manually with the final standings.`
       console.error(report.warning)
     }
     return report
   }
 
-  report.closed = await closeSeason(active.year, { standings: table })
+  report.closed = await closeSeason(active.year, {
+    standings: table,
+    maxMissingMatches,
+  })
   report.rollover = await rolloverSeason(active.year)
   report.action = 'closed-and-rolled-over'
   return report

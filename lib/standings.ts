@@ -2,9 +2,21 @@ import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { getActiveSeasonYear, getSeasonByYear } from '@/lib/season'
 import { TeamPositionAPIResponse } from '@/types/api'
 
+/** Case/accent/whitespace-insensitive team name, for table comparisons. */
+export const normalizeTeamName = (name: string) =>
+  name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+
 const tableKey = (table: TeamPositionAPIResponse[]) =>
   table
-    .map((team) => `${team.position}|${team.name}|${team.played}`)
+    .map(
+      (team) =>
+        `${team.position}|${normalizeTeamName(team.name)}|${team.played}`
+    )
     .sort()
     .join(';')
 
@@ -29,9 +41,10 @@ export async function isPreviousSeasonTable(
  * previous season (the new league has not started yet).
  */
 export async function getLiveStandings(
-  year: number
+  year: number,
+  options: { fresh?: boolean } = {}
 ): Promise<TeamPositionAPIResponse[]> {
-  const live = await fetchGloboStandings()
+  const live = await fetchGloboStandings(options)
   return (await isPreviousSeasonTable(live, year)) ? [] : live
 }
 

@@ -1,4 +1,4 @@
-import { rejectUnlessAuthorized } from '@/lib/admin-auth'
+import { rejectUnlessAdmin } from '@/lib/admin-auth'
 import { closeSeason } from '@/lib/season-lifecycle'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -9,6 +9,8 @@ export const maxDuration = 60
 const bodySchema = z
   .object({
     force: z.boolean().optional(),
+    // Unplayed matches tolerated by the "table is final" check.
+    maxMissingMatches: z.number().int().min(0).max(5).optional(),
     // Optional hand-supplied final table (e.g. when the live source no
     // longer shows the season).
     standings: z
@@ -24,12 +26,12 @@ const bodySchema = z
   })
   .strict()
 
-/** Manual override: freeze a season now. */
+/** Manual override: freeze a season now. ADMIN_SECRET or ROOT session. */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ year: string }> }
 ) {
-  const rejected = rejectUnlessAuthorized(request)
+  const rejected = await rejectUnlessAdmin(request)
   if (rejected) return rejected
 
   const year = parseInt((await params).year)

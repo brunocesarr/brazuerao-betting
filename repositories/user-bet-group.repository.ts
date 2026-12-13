@@ -1,3 +1,4 @@
+import { assertGroupManager } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeasonYear } from '@/lib/season'
 import {
@@ -131,21 +132,8 @@ export const updateBetGroup = async (
   allowPublicViewing: boolean
 ) => {
   try {
-    const [adminRole, userGroupRelation] = await Promise.all([
-      prisma.roleGroup.findFirstOrThrow({
-        where: { name: 'ADMIN' },
-      }),
-      prisma.userBetGroup.findFirstOrThrow({
-        where: {
-          groupId: groupId,
-          userId: userId,
-        },
-      }),
-    ])
-
-    if (!(userGroupRelation.roleGroupId === adminRole.id)) {
-      throw new Error('Insufficient role')
-    }
+    // ADMIN or ROOT of this group; throws GroupForbiddenError otherwise.
+    const userGroupRelation = await assertGroupManager(userId, groupId)
 
     const year = await getActiveSeasonYear()
 
@@ -271,6 +259,9 @@ export const createNewBetGroup = async (
 
 export const deleteBetGroup = async (userId: string, groupId: string) => {
   try {
+    // Only the group's ADMIN/ROOT may delete it (cascades bets and history).
+    await assertGroupManager(userId, groupId)
+
     await prisma.betGroup.delete({
       where: {
         id: groupId,

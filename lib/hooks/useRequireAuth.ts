@@ -1,7 +1,7 @@
 'use client'
 
 import { useSession } from 'next-auth/react'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useRef } from 'react'
 
 interface UseRequireAuthOptions {
@@ -9,18 +9,21 @@ interface UseRequireAuthOptions {
   redirectIfFound?: boolean
 }
 
+/** Hard navigation only if the client-side redirect did not happen. */
+const HARD_REDIRECT_FALLBACK_MS = 1500
+
 /**
  * Hook para proteger páginas client-side
- * Redireciona usuários não autenticados
+ * Redireciona usuários não autenticados (ou autenticados, com redirectIfFound)
  */
 export function useRequireAuth(options: UseRequireAuthOptions = {}) {
   const { redirectTo = '/login', redirectIfFound = false } = options
   const router = useRouter()
+  const pathname = usePathname()
   const { status } = useSession()
-  const hasRedirected = useRef(false)
+  const redirecting = useRef(false)
 
   useEffect(() => {
-    console.log('🔐 [useRequireAuth] status da sessão:', status)
     // Aguardar verificação de sessão
     if (status === 'loading') return
 
@@ -28,18 +31,27 @@ export function useRequireAuth(options: UseRequireAuthOptions = {}) {
       ? status === 'authenticated'
       : status === 'unauthenticated'
 
-    if (shouldRedirect) {
-      console.log('🔄 [useRequireAuth] Redirecionando para:', redirectTo)
-      hasRedirected.current = true
-
-      router.replace(redirectTo)
-      setTimeout(() => {
-        if (hasRedirected.current) {
-          window.location.href = redirectTo
-        }
-      }, 100)
+    if (!shouldRedirect) {
+      redirecting.current = false
+      return
     }
-  }, [status, redirectTo, redirectIfFound, router])
+
+    const targetPath = redirectTo.split('?')[0]
+    if (redirecting.current || pathname === targetPath) return
+
+    redirecting.current = true
+    router.replace(redirectTo)
+
+    // Fallback: só força o reload se o router não saiu da página.
+    const originPath = pathname
+    const timer = setTimeout(() => {
+      if (window.location.pathname === originPath) {
+        window.location.href = redirectTo
+      }
+    }, HARD_REDIRECT_FALLBACK_MS)
+
+    return () => clearTimeout(timer)
+  }, [status, redirectTo, redirectIfFound, router, pathname])
 
   return {
     isAuthenticated: status === 'authenticated',

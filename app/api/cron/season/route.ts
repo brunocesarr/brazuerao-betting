@@ -1,4 +1,4 @@
-import { rejectUnlessAuthorized } from '@/lib/admin-auth'
+import { rejectUnlessCron } from '@/lib/admin-auth'
 import { runSeasonCron } from '@/lib/season-lifecycle'
 import { NextResponse } from 'next/server'
 
@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic'
 
 /** Daily job (see vercel.json): lock, close and roll over seasons. */
 export async function GET(request: Request) {
-  const rejected = rejectUnlessAuthorized(request)
+  const rejected = rejectUnlessCron(request)
   if (rejected) return rejected
 
   try {

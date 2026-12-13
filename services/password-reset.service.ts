@@ -14,11 +14,23 @@ const TOKEN_LENGTH = 32
 // ============================================================================
 
 /**
- * Generate secure random token
+ * Generate secure random token (sent to the user, never stored).
  */
 function generateToken(): string {
   return crypto.randomBytes(TOKEN_LENGTH).toString('hex')
 }
+
+/**
+ * Only the SHA-256 of the token is stored, so a database leak does not
+ * expose usable reset links.
+ */
+function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex')
+}
+
+type VerifyResetTokenResult =
+  | { valid: true; userId: string; email: string }
+  | { valid: false; message: string }
 
 /**
  * Create password reset token for user
@@ -57,7 +69,7 @@ export async function createPasswordResetToken(email: string) {
 
     await prisma.passwordResetToken.create({
       data: {
-        token,
+        token: hashToken(token),
         userId: user.id,
         expiresAt,
       },
@@ -65,6 +77,7 @@ export async function createPasswordResetToken(email: string) {
 
     return {
       success: true,
+      // Raw token goes in the email link only.
       token,
       email: user.email,
       name: user.name,
@@ -82,10 +95,16 @@ export async function createPasswordResetToken(email: string) {
 /**
  * Verify reset token
  */
-export async function verifyResetToken(token: string) {
+export async function verifyResetToken(
+  token: string
+): Promise<VerifyResetTokenResult> {
   try {
+    if (!token) {
+      return { valid: false, message: 'Token inválido.' }
+    }
+
     const resetToken = await prisma.passwordResetToken.findUnique({
-      where: { token },
+      where: { token: hashToken(token) },
       include: { user: true },
     })
 
@@ -125,11 +144,11 @@ export async function verifyResetToken(token: string) {
 }
 
 /**
- * Reset password with token
+ * Reset password with token. The token is consumed atomically, so the same
+ * link can never be used twice, even by concurrent requests.
  */
 export async function resetPassword(token: string, newPassword: string) {
   try {
-    // Verify token
     const verification = await verifyResetToken(token)
 
     if (!verification.valid) {
@@ -139,20 +158,39 @@ export async function resetPassword(token: string, newPassword: string) {
       }
     }
 
-    // Hash new password
     const hashedPassword = await bcrypt.hash(newPassword, 10)
+    const tokenHash = hashToken(token)
 
-    // Update password
-    await prisma.user.update({
-      where: { id: verification.userId },
-      data: { password: hashedPassword },
+    const changed = await prisma.$transaction(async (tx) => {
+      const consumed = await tx.passwordResetToken.updateMany({
+        where: {
+          token: tokenHash,
+          used: false,
+          expiresAt: { gt: new Date() },
+        },
+        data: { used: true },
+      })
+      if (consumed.count === 0) return false
+
+      await tx.user.update({
+        where: { id: verification.userId },
+        data: { password: hashedPassword },
+      })
+
+      // Any other pending link for this user is now meaningless.
+      await tx.passwordResetToken.updateMany({
+        where: { userId: verification.userId, used: false },
+        data: { used: true },
+      })
+      return true
     })
 
-    // Mark token as used
-    await prisma.passwordResetToken.update({
-      where: { token },
-      data: { used: true },
-    })
+    if (!changed) {
+      return {
+        success: false,
+        message: 'Este link já foi utilizado ou expirou.',
+      }
+    }
 
     return {
       success: true,

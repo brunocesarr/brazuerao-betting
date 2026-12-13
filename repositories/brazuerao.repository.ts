@@ -34,6 +34,19 @@ import {
 import { calculateScore } from '@/services/scoring.service'
 import { ScoreEntryAPIResponse, TeamPositionAPIResponse } from '@/types/api'
 
+type RuleScore = { ruleId: string; score: number; teams: string[] }
+
+type ScoredEntry = {
+  userId: string
+  username: string
+  groupId: string
+  predictions: string[]
+  totalScore: number
+  score: RuleScore[]
+}
+
+export type LeaderboardEntry = ScoredEntry & { position: number }
+
 // MARK: - Score
 const getUserScore = async (
   userId: string,
@@ -72,18 +85,70 @@ const getUserScore = async (
   }
 }
 
+const ruleScoreAt = (entry: ScoredEntry, index: number) =>
+  entry.score[index]?.score || 0
+
+/** Total first, then each rule in priority order, then name. */
+const compareEntries = (a: ScoredEntry, b: ScoredEntry) => {
+  if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore
+
+  for (let i = 0; i < Math.max(a.score.length, b.score.length); i++) {
+    const diff = ruleScoreAt(b, i) - ruleScoreAt(a, i)
+    if (diff !== 0) return diff
+  }
+
+  return a.username.localeCompare(b.username)
+}
+
+/** Truly tied: same total AND same score on every rule. */
+const isSameScore = (a: ScoredEntry, b: ScoredEntry) => {
+  if (a.totalScore !== b.totalScore) return false
+  for (let i = 0; i < Math.max(a.score.length, b.score.length); i++) {
+    if (ruleScoreAt(a, i) !== ruleScoreAt(b, i)) return false
+  }
+  return true
+}
+
+/**
+ * Sorts and assigns positions using the SAME criteria as the tie-break, so a
+ * user ahead on any rule never shares a position (competition ranking:
+ * 1, 1, 3). The alphabetical fallback only orders the display.
+ */
+export const rankLeaderboard = (entries: ScoredEntry[]): LeaderboardEntry[] => {
+  const sorted = [...entries].sort(compareEntries)
+  const ranked: LeaderboardEntry[] = []
+
+  sorted.forEach((entry, index) => {
+    const previous = ranked[index - 1]
+    const position =
+      previous && isSameScore(previous, entry) ? previous.position : index + 1
+    ranked.push({ ...entry, position })
+  })
+
+  return ranked
+}
+
 /**
  * Scores a group's bets for a season against a league table. Pass `standings`
  * to score against a fixed table (used when closing a season); otherwise the
- * table is resolved for the season.
+ * table is resolved for the season. Only APPROVED members are ranked.
  */
 const computeLeaderboard = async (
   groupId: string,
   season: number,
   standings?: TeamPositionAPIResponse[]
-) => {
+): Promise<LeaderboardEntry[]> => {
   try {
-    const userBets = await getUserBetsByGroupId(groupId, season)
+    const [groupBets, approvedMembers] = await Promise.all([
+      getUserBetsByGroupId(groupId, season),
+      prisma.userBetGroup.findMany({
+        where: { groupId, requestStatus: { status: 'APPROVED' } },
+        select: { userId: true },
+      }),
+    ])
+
+    const approvedIds = new Set(approvedMembers.map((member) => member.userId))
+    const userBets = groupBets.filter((bet) => approvedIds.has(bet.userId))
 
     if (userBets.length === 0) {
       return []
@@ -97,75 +162,29 @@ const computeLeaderboard = async (
       }),
     ])
 
-    const mapped = userBets
-      .map((userBet) => {
-        const predictions = predictionSchema.parse(userBet.predictions)
-        const score = calculateScore(predictions, rules, brazilianLeague)
-        const userInfo = userInfos.find((info) => info.id === userBet.userId)
-        if (!userInfo) return null
-        return {
-          userId: userInfo.id,
-          username: userInfo?.name,
-          groupId: userBet.groupId,
-          predictions,
-          totalScore: score.reduce((total, item) => total + item.score, 0),
-          score,
-        }
+    const entries: ScoredEntry[] = []
+    for (const userBet of userBets) {
+      const userInfo = userInfos.find((info) => info.id === userBet.userId)
+      if (!userInfo) continue
+
+      const predictions = predictionSchema.parse(userBet.predictions)
+      const score = calculateScore(
+        predictions,
+        rules,
+        brazilianLeague
+      ) as RuleScore[]
+
+      entries.push({
+        userId: userInfo.id,
+        username: userInfo.name,
+        groupId,
+        predictions,
+        totalScore: score.reduce((total, item) => total + item.score, 0),
+        score,
       })
-      .filter((userBet) => userBet) as Array<{
-      userId: string
-      username: string
-      groupId: string
-      predictions: string[]
-      totalScore: number
-      score: { ruleId: string; score: number; teams: string[] }[]
-    }>
-
-    mapped.sort((a, b) => {
-      if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore
-
-      for (let i = 0; i < Math.max(a.score.length, b.score.length); i++) {
-        const scoreA = a.score[i]?.score || 0
-        const scoreB = b.score[i]?.score || 0
-        if (scoreA !== scoreB) return scoreB - scoreA
-      }
-
-      return a.username.localeCompare(b.username)
-    })
-
-    const results: Array<{
-      userId: string
-      username: string
-      groupId: string
-      predictions: string[]
-      totalScore: number
-      score: { ruleId: string; score: number; teams: string[] }[]
-      position: number
-    }> = []
-
-    let currentPosition = 1
-    let prevTotal: number | null = null
-    let prevCoreScore: number | null = null
-
-    for (let i = 0; i < mapped.length; i++) {
-      const item = mapped[i]
-      const coreScore = item.score[0]?.score || 0
-
-      if (
-        prevTotal !== null &&
-        item.totalScore === prevTotal &&
-        coreScore === prevCoreScore
-      ) {
-        results.push({ ...item, position: currentPosition })
-      } else {
-        currentPosition = i + 1
-        results.push({ ...item, position: currentPosition })
-        prevTotal = item.totalScore
-        prevCoreScore = coreScore
-      }
     }
 
-    return results
+    return rankLeaderboard(entries)
   } catch (error) {
     console.error('Get group score error:', error)
     throw error

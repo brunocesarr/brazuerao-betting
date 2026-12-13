@@ -186,7 +186,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       handleError(err, ERROR_MESSAGES.FETCH_USER)
       setUser(null)
-      await signOut()
+      await signOut({ callbackUrl: '/login' })
     } finally {
       setIsLoading(false)
     }

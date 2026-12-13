@@ -30,7 +30,7 @@ export const buildRulesSnapshot = async (
       isActive: r.isActive,
       createdAt: r.createdAt.toISOString(),
     }))
-    .sort((a, b) => a.priority - b.priority)
+    .sort((a, b) => a.priority - b.priority) as Prisma.InputJsonValue
 }
 
 /**
@@ -212,5 +212,20 @@ export const getGroupHistory = async (
   })
 }
 
-const parseRanges = (ranges: Prisma.JsonValue | null) =>
-  typeof ranges === 'string' ? JSON.parse(ranges) : (ranges ?? undefined)
+/**
+ * Ranges may be stored as a JSON array or as a JSON-encoded string (legacy
+ * seed). Malformed values are logged and ignored instead of crashing scoring.
+ */
+const parseRanges = (ranges: Prisma.JsonValue | null) => {
+  if (typeof ranges !== 'string') return ranges ?? undefined
+  try {
+    return JSON.parse(ranges)
+  } catch (error) {
+    console.error(
+      '[group-season] invalid ranges JSON, ignoring:',
+      ranges,
+      error
+    )
+    return undefined
+  }
+}
