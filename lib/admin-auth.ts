@@ -36,8 +36,9 @@ export const rejectUnlessAuthorized = rejectUnlessCron
 /**
  * Guards manual-override endpoints. Accepts either:
  * - `Authorization: Bearer <ADMIN_SECRET>` (must differ from CRON_SECRET), or
- * - a logged-in user holding the ROOT role.
- * The machine cron secret is never accepted here.
+ * - a logged-in user flagged as site admin (User.isSiteAdmin).
+ * Group roles (including ROOT) never grant access here, and the machine
+ * cron secret is never accepted.
  */
 export async function rejectUnlessAdmin(
   request: Request
@@ -57,11 +58,11 @@ export async function rejectUnlessAdmin(
     return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
   }
 
-  const root = await prisma.userBetGroup.findFirst({
-    where: { userId, roleGroup: { name: 'ROOT' } },
-    select: { userId: true },
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { isSiteAdmin: true },
   })
-  if (!root) {
+  if (!user?.isSiteAdmin) {
     return NextResponse.json({ error: 'Acesso negado' }, { status: 403 })
   }
   return null

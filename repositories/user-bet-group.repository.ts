@@ -387,8 +387,18 @@ export const createNewBetGroup = async (
   rules: string[]
 ) => {
   try {
-    const [newGroup, adminRole, approvedRequestStatus] = await Promise.all([
-      prisma.betGroup.create({
+    // Lookups first, outside the transaction (read-only, no lock needed).
+    const [adminRole, approvedRequestStatus, year] = await Promise.all([
+      prisma.roleGroup.findFirstOrThrow({ where: { name: 'ADMIN' } }),
+      prisma.requestStatus.findFirstOrThrow({ where: { status: 'APPROVED' } }),
+      getActiveSeasonYear(),
+    ])
+    const ruleIds = Array.from(new Set(rules))
+
+    // All or nothing: a failure never leaves a group without its owner,
+    // its rules or its season entry.
+    const { newGroup, userBetGroup } = await prisma.$transaction(async (tx) => {
+      const newGroup = await tx.betGroup.create({
         data: {
           name,
           challenge,
@@ -397,39 +407,27 @@ export const createNewBetGroup = async (
           allowPublicViewing,
           createdById: userId,
         },
-      }),
-      prisma.roleGroup.findFirstOrThrow({
-        where: { name: 'ADMIN' },
-      }),
-      prisma.requestStatus.findFirstOrThrow({
-        where: { status: 'APPROVED' },
-      }),
-    ])
-    await Promise.all(
-      rules.map((rule) =>
-        prisma.scoringRuleBetGroup.create({
-          data: {
-            ruleId: rule,
-            groupId: newGroup.id,
-          },
+      })
+
+      if (ruleIds.length > 0) {
+        await tx.scoringRuleBetGroup.createMany({
+          data: ruleIds.map((ruleId) => ({ ruleId, groupId: newGroup.id })),
         })
-      )
-    )
+      }
 
-    // Rules are linked first so the snapshot captures them.
-    await ensureGroupSeason(
-      newGroup.id,
-      await getActiveSeasonYear(),
-      deadlineAt
-    )
+      // Rules are linked first so the snapshot captures them.
+      await ensureGroupSeason(newGroup.id, year, deadlineAt, tx)
 
-    const userBetGroup = await prisma.userBetGroup.create({
-      data: {
-        groupId: newGroup.id,
-        userId: userId,
-        requestStatusId: approvedRequestStatus.id,
-        roleGroupId: adminRole.id,
-      },
+      const userBetGroup = await tx.userBetGroup.create({
+        data: {
+          groupId: newGroup.id,
+          userId,
+          requestStatusId: approvedRequestStatus.id,
+          roleGroupId: adminRole.id,
+        },
+      })
+
+      return { newGroup, userBetGroup }
     })
 
     return {

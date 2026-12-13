@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { TeamPositionAPIResponse } from '@/types/api'
+import { normalizeTeamName } from '@/utils/team-name.utils'
 import axios from 'axios'
 
 const URL_BASE_GLOBOESPORTE = 'https://ge.globo.com'
@@ -8,6 +9,10 @@ const USER_AGENT =
 
 /** Live table is reused for a few minutes to avoid hammering the source. */
 const CACHE_TTL_MS = 5 * 60 * 1000
+
+/** Sanity bounds for a league table (Série A has 20 teams). */
+const MIN_TEAMS = 2
+const MAX_TEAMS = 30
 
 /**
  * Matches the JSON assigned to `classificacao` in the page script.
@@ -34,25 +39,96 @@ let inFlight: Promise<TeamPositionAPIResponse[]> | null = null
 const copy = (table: TeamPositionAPIResponse[]) =>
   table.map((team) => ({ ...team }))
 
+const layoutError = (detail: string) =>
+  new Error(
+    `[globo-esporte] ${detail}. O layout da página pode ter mudado; ` +
+      'use o fechamento manual com `standings` se precisar.'
+  )
+
+/** Throws when the scraped table is not a plausible league table. */
+function validateTable(table: TeamPositionAPIResponse[]) {
+  const problems: string[] = []
+  const n = table.length
+
+  if (n < MIN_TEAMS || n > MAX_TEAMS) {
+    problems.push(`${n} times (esperado entre ${MIN_TEAMS} e ${MAX_TEAMS})`)
+  }
+
+  const positions = new Set<number>()
+  const names = new Set<string>()
+
+  table.forEach((team, index) => {
+    const where = `linha ${index + 1}`
+    if (
+      !Number.isInteger(team.position) ||
+      team.position < 1 ||
+      team.position > n
+    ) {
+      problems.push(`${where}: posição inválida (${team.position})`)
+    } else if (positions.has(team.position)) {
+      problems.push(`${where}: posição ${team.position} repetida`)
+    } else {
+      positions.add(team.position)
+    }
+
+    if (!Number.isInteger(team.played) || team.played < 0) {
+      problems.push(`${where}: jogos inválido (${team.played})`)
+    }
+
+    const key = normalizeTeamName(team.name)
+    if (!key) {
+      problems.push(`${where}: nome vazio`)
+    } else if (names.has(key)) {
+      problems.push(`${where}: time "${team.name}" repetido`)
+    } else {
+      names.add(key)
+    }
+  })
+
+  if (problems.length > 0) {
+    throw layoutError(
+      `Tabela inconsistente: ${problems.slice(0, 5).join('; ')}`
+    )
+  }
+}
+
+/**
+ * Extracts and validates the league table from the Globo Esporte page HTML.
+ * Exported for tests.
+ */
+export function parseGloboStandings(html: string): TeamPositionAPIResponse[] {
+  const match = CLASSIFICACAO_REGEX.exec(html)
+  if (!match) throw layoutError('Não foi possível encontrar a tabela')
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(match[1])
+  } catch {
+    throw layoutError('O JSON da tabela é inválido')
+  }
+
+  const classificacao = (parsed as { classificacao?: unknown } | null)
+    ?.classificacao
+  if (!Array.isArray(classificacao) || classificacao.length === 0) {
+    throw layoutError('Tabela de classificação vazia ou em formato inesperado')
+  }
+
+  const table: TeamPositionAPIResponse[] = classificacao.map((team: any) => ({
+    position: Number(team?.ordem),
+    played: Number(team?.jogos),
+    name: String(team?.nome_popular ?? '').trim(),
+    shield: typeof team?.escudo === 'string' ? team.escudo : undefined,
+  }))
+
+  validateTable(table)
+  return table
+}
+
 async function scrapeStandings(): Promise<TeamPositionAPIResponse[]> {
   const { data } = await client.get<string>('/futebol/brasileirao-serie-a/', {
     responseType: 'text',
   })
-
-  const match = CLASSIFICACAO_REGEX.exec(data)
-  if (!match) throw new Error('Não foi possível encontrar a tabela')
-
-  const { classificacao } = JSON.parse(match[1])
-  if (!Array.isArray(classificacao) || classificacao.length === 0) {
-    throw new Error('Tabela de classificação vazia ou em formato inesperado')
-  }
-
-  return classificacao.map((team: any) => ({
-    position: Number(team.ordem),
-    played: Number(team.jogos),
-    name: String(team.nome_popular),
-    shield: team.escudo,
-  }))
+  return parseGloboStandings(data)
 }
 
 /**

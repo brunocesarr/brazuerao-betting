@@ -19,6 +19,11 @@ import { Prisma } from '@prisma/client'
  * the GroupSeason closed (closedAt/closedById/finalStandings). From then on
  * the leaderboard and history read the frozen results. The league-wide
  * season close skips groups finalized here, unless it is forced.
+ *
+ * Two phases: (1) close bets so nothing changes while scoring, (2) score and
+ * freeze. If phase 2 fails for good, phase 1 is undone (the previous
+ * deadline is restored) unless someone else finalized the group or changed
+ * its deadline in the meantime.
  */
 
 type Tx = Prisma.TransactionClient | typeof prisma
@@ -63,6 +68,10 @@ const isRetryable = (error: unknown) =>
   (error instanceof Prisma.PrismaClientKnownRequestError &&
     error.code === 'P2034') // serialization failure / write conflict
 
+const isAlreadyFinalized = (error: unknown) =>
+  error instanceof GroupSeasonFinalizeError &&
+  error.code === 'ALREADY_FINALIZED'
+
 /** Cheap fingerprint of everything this group's ranking depends on. */
 async function groupFingerprint(
   groupId: string,
@@ -106,6 +115,170 @@ const alreadyFinalized = (year: number) =>
     'ALREADY_FINALIZED',
     `O bolão ${year} deste grupo já foi finalizado.`
   )
+
+/**
+ * Phase 1: closes the group's bets at `now`. Returns the deadline in force
+ * before, so it can be restored if phase 2 fails (null when bets were
+ * already closed and nothing was changed).
+ */
+async function closeBetsNow(
+  groupId: string,
+  year: number,
+  now: Date
+): Promise<{ deadlineAt: Date; previousDeadline: Date | null }> {
+  return prisma.$transaction(async (tx) => {
+    const [existing, legacy] = await Promise.all([
+      tx.groupSeason.findUnique({
+        where: { groupId_year: { groupId, year } },
+        select: { deadlineAt: true },
+      }),
+      tx.betGroup.findUniqueOrThrow({
+        where: { id: groupId },
+        select: { deadlineAt: true },
+      }),
+    ])
+    // Groups without a season entry yet still use the legacy deadline.
+    const currentDeadline = existing?.deadlineAt ?? legacy.deadlineAt
+    const groupSeason = await ensureGroupSeason(
+      groupId,
+      year,
+      currentDeadline,
+      tx
+    )
+
+    if (groupSeason.deadlineAt.getTime() <= now.getTime()) {
+      return { deadlineAt: groupSeason.deadlineAt, previousDeadline: null }
+    }
+
+    await tx.groupSeason.update({
+      where: { id: groupSeason.id },
+      data: { deadlineAt: now },
+    })
+    // Legacy column kept in sync until it is retired.
+    await tx.betGroup.update({
+      where: { id: groupId },
+      data: { deadlineAt: now },
+    })
+    return { deadlineAt: now, previousDeadline: groupSeason.deadlineAt }
+  })
+}
+
+/**
+ * Undoes phase 1. Only when the row is still exactly as phase 1 left it:
+ * not finalized and with the deadline we set (an admin may have edited it).
+ */
+async function reopenBets(
+  groupId: string,
+  year: number,
+  closedAt: Date,
+  previousDeadline: Date
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const [row] = await tx.$queryRaw<
+      { id: string; closedAt: Date | null; deadlineAt: Date }[]
+    >`SELECT "id", "closedAt", "deadlineAt" FROM "GroupSeason" WHERE "groupId" = ${groupId} AND "year" = ${year} FOR UPDATE`
+
+    if (
+      !row ||
+      row.closedAt ||
+      new Date(row.deadlineAt).getTime() !== closedAt.getTime()
+    ) {
+      return false
+    }
+
+    await tx.groupSeason.update({
+      where: { id: row.id },
+      data: { deadlineAt: previousDeadline },
+    })
+    await tx.betGroup.update({
+      where: { id: groupId },
+      data: { deadlineAt: previousDeadline },
+    })
+    return true
+  }, TX_OPTIONS)
+}
+
+/** Phase 2: score outside the transaction (heavy), verify and write inside. */
+async function scoreAndFreeze(
+  userId: string,
+  groupId: string,
+  year: number,
+  table: TeamPositionAPIResponse[]
+): Promise<{ participants: number; closedAt: Date }> {
+  for (let attempt = 1; ; attempt++) {
+    const fingerprint = await groupFingerprint(groupId, year)
+    const rows = await computeLeaderboard(groupId, year, table)
+
+    try {
+      const closedAt = new Date()
+      await prisma.$transaction(
+        async (tx) => {
+          // Serialize with the league-wide close (it locks the Season row
+          // FOR UPDATE) and with concurrent finalizations of this group.
+          await tx.$queryRaw`SELECT "year" FROM "Season" WHERE "year" = ${year} FOR SHARE`
+          const [locked] = await tx.$queryRaw<
+            { id: string; closedAt: Date | null }[]
+          >`SELECT "id", "closedAt" FROM "GroupSeason" WHERE "groupId" = ${groupId} AND "year" = ${year} FOR UPDATE`
+
+          if (!locked) {
+            throw new Error(`GroupSeason ${groupId}/${year} not found`)
+          }
+          if (locked.closedAt) throw alreadyFinalized(year)
+
+          const current = await tx.season.findUniqueOrThrow({
+            where: { year },
+            select: { status: true },
+          })
+          if (current.status === 'FINISHED') throw alreadyFinalized(year)
+
+          if ((await groupFingerprint(groupId, year, tx)) !== fingerprint) {
+            throw new StaleScoringError()
+          }
+
+          await tx.groupSeasonResult.deleteMany({
+            where: { groupSeasonId: locked.id },
+          })
+          if (rows.length > 0) {
+            await tx.groupSeasonResult.createMany({
+              data: rows.map((row, index) => ({
+                groupSeasonId: locked.id,
+                userId: row.userId,
+                username: row.username,
+                position: row.position,
+                sortOrder: index,
+                totalScore: row.totalScore,
+                score: row.score,
+                predictions: row.predictions,
+              })),
+            })
+          }
+          await tx.groupSeason.update({
+            where: { id: locked.id },
+            data: {
+              closedAt,
+              closedById: userId,
+              finalStandings: table as unknown as Prisma.InputJsonValue,
+            },
+          })
+        },
+        {
+          ...TX_OPTIONS,
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        }
+      )
+
+      return { participants: rows.length, closedAt }
+    } catch (error) {
+      if (isRetryable(error) && attempt < MAX_ATTEMPTS) {
+        console.warn(
+          `[group-season] finalize ${groupId}/${year}: data changed while scoring, retrying (${attempt})`
+        )
+        continue
+      }
+      throw error
+    }
+  }
+}
 
 export async function finalizeGroupSeason(
   userId: string,
@@ -160,101 +333,43 @@ export async function finalizeGroupSeason(
 
   // 1) Close the group's bets first, so nobody changes a bet while scoring.
   const now = new Date()
-  const deadlineAt = await prisma.$transaction(async (tx) => {
-    const groupSeason = await ensureGroupSeason(groupId, year, now, tx)
-    if (groupSeason.deadlineAt.getTime() <= now.getTime()) {
-      return groupSeason.deadlineAt
+  const { deadlineAt, previousDeadline } = await closeBetsNow(
+    groupId,
+    year,
+    now
+  )
+
+  // 2) Score and freeze; undo step 1 if this fails for good.
+  try {
+    const { participants, closedAt } = await scoreAndFreeze(
+      userId,
+      groupId,
+      year,
+      table
+    )
+    return {
+      groupId,
+      year,
+      participants,
+      closedAt,
+      deadlineAt,
+      partialTable: !complete,
     }
-    await tx.groupSeason.update({
-      where: { id: groupSeason.id },
-      data: { deadlineAt: now },
-    })
-    // Legacy column kept in sync until it is retired.
-    await tx.betGroup.update({
-      where: { id: groupId },
-      data: { deadlineAt: now },
-    })
-    return now
-  })
-
-  // 2) Score outside the transaction (heavy), then verify and write inside.
-  for (let attempt = 1; ; attempt++) {
-    const fingerprint = await groupFingerprint(groupId, year)
-    const rows = await computeLeaderboard(groupId, year, table)
-
-    try {
-      const closedAt = new Date()
-      await prisma.$transaction(
-        async (tx) => {
-          // Serialize with the league-wide close (it locks the Season row
-          // FOR UPDATE) and with concurrent finalizations of this group.
-          await tx.$queryRaw`SELECT "year" FROM "Season" WHERE "year" = ${year} FOR SHARE`
-          const [locked] = await tx.$queryRaw<
-            { id: string; closedAt: Date | null }[]
-          >`SELECT "id", "closedAt" FROM "GroupSeason" WHERE "groupId" = ${groupId} AND "year" = ${year} FOR UPDATE`
-
-          if (!locked)
-            throw new Error(`GroupSeason ${groupId}/${year} not found`)
-          if (locked.closedAt) throw alreadyFinalized(year)
-
-          const current = await tx.season.findUniqueOrThrow({
-            where: { year },
-            select: { status: true },
-          })
-          if (current.status === 'FINISHED') throw alreadyFinalized(year)
-
-          if ((await groupFingerprint(groupId, year, tx)) !== fingerprint) {
-            throw new StaleScoringError()
-          }
-
-          await tx.groupSeasonResult.deleteMany({
-            where: { groupSeasonId: locked.id },
-          })
-          if (rows.length > 0) {
-            await tx.groupSeasonResult.createMany({
-              data: rows.map((row, index) => ({
-                groupSeasonId: locked.id,
-                userId: row.userId,
-                username: row.username,
-                position: row.position,
-                sortOrder: index,
-                totalScore: row.totalScore,
-                score: row.score,
-                predictions: row.predictions,
-              })),
-            })
-          }
-          await tx.groupSeason.update({
-            where: { id: locked.id },
-            data: {
-              closedAt,
-              closedById: userId,
-              finalStandings: table as unknown as Prisma.InputJsonValue,
-            },
-          })
-        },
-        {
-          ...TX_OPTIONS,
-          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+  } catch (error) {
+    if (previousDeadline && !isAlreadyFinalized(error)) {
+      try {
+        if (await reopenBets(groupId, year, now, previousDeadline)) {
+          console.warn(
+            `[group-season] finalize ${groupId}/${year} failed; bets reopened until ${previousDeadline.toISOString()}`
+          )
         }
-      )
-
-      return {
-        groupId,
-        year,
-        participants: rows.length,
-        closedAt,
-        deadlineAt,
-        partialTable: !complete,
-      }
-    } catch (error) {
-      if (isRetryable(error) && attempt < MAX_ATTEMPTS) {
-        console.warn(
-          `[group-season] finalize ${groupId}/${year}: data changed while scoring, retrying (${attempt})`
+      } catch (restoreError) {
+        console.error(
+          `[group-season] finalize ${groupId}/${year} failed and bets could not be reopened`,
+          restoreError
         )
-        continue
       }
-      throw error
     }
+    throw error
   }
 }
