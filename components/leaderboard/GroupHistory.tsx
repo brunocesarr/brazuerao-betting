@@ -11,6 +11,11 @@ interface GroupHistoryProps {
   onSelectSeason: (year: number) => void
 }
 
+type Person = { username: string; totalScore: number }
+
+const formatPeople = (people: Person[]) =>
+  people.map((p) => `${p.username} (${p.totalScore} pts)`).join(', ')
+
 export function GroupHistory({
   groupId,
   selectedSeason,
@@ -53,36 +58,50 @@ export function GroupHistory({
       </h2>
 
       <ul className="divide-y divide-gray-700">
-        {closed.map((entry) => (
-          <li key={entry.year}>
-            <button
-              type="button"
-              onClick={() => onSelectSeason(entry.year)}
-              aria-current={entry.year === selectedSeason}
-              className={`flex w-full flex-col gap-1 py-3 text-left transition-colors hover:bg-white/5 sm:flex-row sm:items-center sm:justify-between sm:px-2 ${
-                entry.year === selectedSeason ? 'bg-white/5' : ''
-              }`}
-            >
-              <span className="text-lg font-semibold text-white">
-                {entry.year}
-              </span>
-              <span className="text-sm text-gray-300">
-                🏆{' '}
-                {entry.winners.length > 0
-                  ? entry.winners
-                      .map((w) => `${w.username} (${w.totalScore} pts)`)
-                      .join(', ')
-                  : 'Sem vencedor'}
-              </span>
-              <span className="text-sm text-gray-400">
-                {entry.participants}{' '}
-                {entry.participants === 1 ? 'participante' : 'participantes'}
-                {entry.me &&
-                  ` · você: ${entry.me.position}º (${entry.me.totalScore} pts)`}
-              </span>
-            </button>
-          </li>
-        ))}
+        {closed.map((entry) => {
+          const payers = entry.payers ?? []
+
+          return (
+            <li key={entry.year}>
+              <button
+                type="button"
+                onClick={() => onSelectSeason(entry.year)}
+                aria-current={entry.year === selectedSeason}
+                className={`flex w-full flex-col gap-2 py-3 text-left transition-colors hover:bg-white/5 sm:flex-row sm:items-center sm:justify-between sm:px-2 ${
+                  entry.year === selectedSeason ? 'bg-white/5' : ''
+                }`}
+              >
+                <span className="text-lg font-semibold text-white">
+                  {entry.year}
+                </span>
+
+                <span className="flex flex-col gap-1 text-sm sm:flex-1 sm:px-6">
+                  <span className="text-gray-300">
+                    <span aria-hidden>🏆 </span>
+                    {entry.winners.length > 1 ? 'Campeões' : 'Campeão'}:{' '}
+                    {entry.winners.length > 0
+                      ? formatPeople(entry.winners)
+                      : 'Sem vencedor'}
+                  </span>
+                  {payers.length > 0 && (
+                    <span className="text-red-300">
+                      <span aria-hidden>💸 </span>
+                      {payers.length > 1 ? 'Pagaram' : 'Pagou'}:{' '}
+                      {formatPeople(payers)}
+                    </span>
+                  )}
+                </span>
+
+                <span className="text-sm text-gray-400">
+                  {entry.participants}{' '}
+                  {entry.participants === 1 ? 'participante' : 'participantes'}
+                  {entry.me &&
+                    ` · você: ${entry.me.position}º (${entry.me.totalScore} pts)`}
+                </span>
+              </button>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

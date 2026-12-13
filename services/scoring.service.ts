@@ -102,7 +102,8 @@ function scoreByRule(
 
 /**
  * Calculates final scores. Rules run in priority order and each team scores
- * only once, in the first rule it matches. The `rules` argument is never
+ * only once, in the first rule it matches, unless that rule is `cumulative`
+ * (its teams may also score in later rules). The `rules` argument is never
  * mutated; the result follows priority order.
  */
 export function calculateScore(
@@ -120,7 +121,9 @@ export function calculateScore(
     const uniqueTeams = scoredTeams.filter(
       (team) => !alreadyScored.has(normalizeTeamName(team))
     )
-    uniqueTeams.forEach((team) => alreadyScored.add(normalizeTeamName(team)))
+    if (!rule.cumulative) {
+      uniqueTeams.forEach((team) => alreadyScored.add(normalizeTeamName(team)))
+    }
 
     return {
       ruleId: rule.id,

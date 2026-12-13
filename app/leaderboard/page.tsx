@@ -17,7 +17,6 @@ import { useLeaderboard } from '@/lib/contexts/LeaderboardContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import localStorageService from '@/services/local-storage.service'
-import { RuleBet } from '@/types'
 import { RefreshCcw } from 'lucide-react'
 import { useState } from 'react'
 
@@ -27,6 +26,7 @@ export default function LeaderboardPage() {
     username,
     groups,
     rules,
+    seasonRules,
     leaderboard,
     selectedGroup,
     seasons,
@@ -61,7 +61,12 @@ export default function LeaderboardPage() {
     setExpandedRows(newExpanded)
   }
 
-  const getRules = (): RuleBet[] => {
+  const getRules = () => {
+    // Rules the group was scored with in the season being viewed.
+    if (seasonRules.length > 0) {
+      return [...seasonRules].sort((a, b) => a.priority - b.priority)
+    }
+    // Fallback (loading or unavailable): current rules, as before.
     if (!username) return rules.filter((rule) => rule.isDefault)
     const groupRules =
       leaderboard
@@ -207,7 +212,10 @@ export default function LeaderboardPage() {
               />
             )}
 
-            <InfoCard rules={getRules()} />
+            <InfoCard
+              rules={getRules()}
+              year={isPastSeason ? selectedSeason : undefined}
+            />
           </div>
         ) : (
           !loading && <EmptyState pastSeason={isPastSeason} />

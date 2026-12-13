@@ -4,6 +4,8 @@ import {
   RULE_ICONS,
   RuleColorKey,
 } from '@/constants/leaderboard.constants'
+import { SeasonRuleAPIResponse } from '@/types/api'
+import { RuleBet } from '@/types/domain'
 
 const getRuleColorKeyByRuleType = (ruleType?: string): RuleColorKey => {
   switch (ruleType) {
@@ -32,4 +34,22 @@ export const calculateScoredRules = (
   score: Array<{ score: number }>
 ): number => {
   return score.filter((entry) => entry.score > 0).length
+}
+
+/**
+ * A rule as the group scored it that season: points, description, etc.
+ * come from the season snapshot; the rest from the current rule, if any.
+ */
+export const mergeSeasonRule = (
+  current: RuleBet | undefined,
+  season: SeasonRuleAPIResponse | undefined
+): RuleBet | undefined => {
+  if (!season) return current
+  return {
+    isDefault: false,
+    isActive: true,
+    createdAt: new Date(0),
+    ...current,
+    ...season,
+  }
 }

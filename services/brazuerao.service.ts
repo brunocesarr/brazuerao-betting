@@ -5,7 +5,10 @@ import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
 import {
   ActiveSeasonAPIResponse,
+  FinalStandingsAPIResponse,
   GroupHistoryAPIResponse,
+  GroupSeasonRulesAPIResponse,
+  SeasonRuleAPIResponse,
   SeasonSummaryAPIResponse,
   TeamPositionAPIResponse,
   UserBetAPIResponse,
@@ -317,6 +320,47 @@ async function getScoreForLeaderboardGroup(
   }, `${API_SOURCE}/leaderboard/${groupId}`)
 }
 
+/**
+ * Final table a group's season was scored against (closed seasons only)
+ */
+async function getGroupFinalStandings(
+  groupId: string,
+  season: number
+): Promise<FinalStandingsAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(
+      `/leaderboard/${groupId}/standings`,
+      { params: { season } }
+    )
+
+    // The client does not throw on 4xx/5xx: validate the body shape.
+    if (!data || !Array.isArray(data.table)) {
+      throw new Error(data?.error ?? 'Falha ao carregar a classificação final.')
+    }
+    return data as FinalStandingsAPIResponse
+  }, `${API_SOURCE}/leaderboard/${groupId}/standings`)
+}
+
+/**
+ * Rules a group was scored with in a season (frozen snapshot)
+ */
+async function getLeaderboardGroupRules(
+  groupId: string,
+  season: number
+): Promise<SeasonRuleAPIResponse[]> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(`/leaderboard/${groupId}/rules`, {
+      params: { season },
+    })
+
+    // The client does not throw on 4xx/5xx: validate the body shape.
+    if (!data || !Array.isArray(data.rules)) {
+      throw new Error(data?.error ?? 'Falha ao carregar as regras do grupo.')
+    }
+    return (data as GroupSeasonRulesAPIResponse).rules
+  }, `${API_SOURCE}/leaderboard/${groupId}/rules`)
+}
+
 export {
   getActiveSeason,
   getAllBetGroups,
@@ -326,8 +370,10 @@ export {
   getBetByUserId,
   getBrazilianLeague,
   getBrazilianLeagueByGloboEsporte,
+  getGroupFinalStandings,
   getGroupHistory,
   getIndividualUserScore,
+  getLeaderboardGroupRules,
   getLeaderboardGroups,
   getScoreForLeaderboardGroup,
   getSeasons,

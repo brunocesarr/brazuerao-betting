@@ -45,3 +45,7 @@ yarn-error.log*
 next-env.d.ts
 
 /lib/generated/prisma
+
+# history import: real e-mails, never committed
+scripts/import-history/players.local.json
+scripts/data/*

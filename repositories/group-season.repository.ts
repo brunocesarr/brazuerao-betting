@@ -188,9 +188,29 @@ export interface GroupHistoryEntry {
   participants: number
   /** Everyone tied for first place (empty until the season is closed). */
   winners: { userId: string; username: string; totalScore: number }[]
+  /**
+   * Everyone tied for last place: who pays. Empty until the season is
+   * closed, and when there is no last place (one participant, or everyone
+   * tied for first).
+   */
+  payers: { userId: string; username: string; totalScore: number }[]
   /** The viewer's own result, when they took part in a closed season. */
   me: { position: number; totalScore: number } | null
 }
+
+type HistoryResult = {
+  userId: string
+  username: string
+  position: number
+  totalScore: number
+}
+
+const toPeople = (results: HistoryResult[]) =>
+  results.map(({ userId, username, totalScore }) => ({
+    userId,
+    username,
+    totalScore,
+  }))
 
 /**
  * One entry per season the group took part in, newest first. Open seasons
@@ -230,6 +250,12 @@ export const getGroupHistory = async (
     const mine = viewerId
       ? gs.results.find((r) => r.userId === viewerId)
       : undefined
+    // Positions are shared on ties (1, 1, 3), so the last place may be
+    // shared too. Position 1 is never "last".
+    const lastPosition = gs.results.reduce(
+      (max, r) => Math.max(max, r.position),
+      0
+    )
 
     return {
       year: gs.year,
@@ -237,13 +263,11 @@ export const getGroupHistory = async (
       closed,
       deadlineAt: gs.deadlineAt,
       participants: closed ? gs.results.length : (betsByYear.get(gs.year) ?? 0),
-      winners: gs.results
-        .filter((r) => r.position === 1)
-        .map(({ userId, username, totalScore }) => ({
-          userId,
-          username,
-          totalScore,
-        })),
+      winners: toPeople(gs.results.filter((r) => r.position === 1)),
+      payers:
+        lastPosition > 1
+          ? toPeople(gs.results.filter((r) => r.position === lastPosition))
+          : [],
       me: mine
         ? { position: mine.position, totalScore: mine.totalScore }
         : null,

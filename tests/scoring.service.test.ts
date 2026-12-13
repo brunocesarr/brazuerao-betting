@@ -115,6 +115,22 @@ describe('calculateScore', () => {
     })
     expect(calculateScore(TEAM_NAMES, [zone], buildTable())[0].score).toBe(0)
   })
+
+  it('regra cumulativa (2023–2025): o campeão também pontua na posição exata', () => {
+    const [champion, position, zone] = defaultRules()
+    const result = calculateScore(
+      TEAM_NAMES,
+      [{ ...champion, cumulative: true }, position, zone],
+      buildTable()
+    )
+    expect(scores(result)).toEqual([3, 40, 0])
+    expect(result[1].teams).toContain('Flamengo')
+  })
+
+  it('sem cumulativa (2026): o campeão não entra na posição exata', () => {
+    const result = calculateScore(TEAM_NAMES, defaultRules(), buildTable())
+    expect(result[1].teams).not.toContain('Flamengo')
+  })
 })
 
 describe('sanitizeRanges', () => {
