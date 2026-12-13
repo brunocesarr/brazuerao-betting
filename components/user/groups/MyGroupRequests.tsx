@@ -144,9 +144,7 @@ export default function MyGroupRequestTable({
   const [requests, setRequests] = useState<CurrentRequestBetGroup[]>([])
   /** First load only; later refreshes keep the table on screen. */
   const [isLoading, setIsLoading] = useState(true)
-  const [pendingAction, setPendingAction] = useState<PendingAction | null>(
-    null
-  )
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [isClosingBets, setIsClosingBets] = useState(false)
   const [isOpenEditModal, setIsOpenEditModal] = useState(false)
 
