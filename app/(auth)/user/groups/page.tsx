@@ -18,6 +18,7 @@ import {
   getAllGroupRoles,
   getAllRequestStatus,
 } from '@/services/brazuerao.service'
+import { updateGroupRules } from '@/services/rules-admin.service'
 import { GroupTabType, RuleBet, UserBetGroup } from '@/types/domain'
 import { Clock, Search, ShieldCheck, Users } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
@@ -60,6 +61,8 @@ function GroupManagementContent() {
   const [rules, setRules] = useState<RuleBet[]>([])
   const [availableGroups, setAvailableGroups] = useState<UserBetGroup[]>([])
   const [selectedGroup, setSelectedGroup] = useState<UserBetGroup | null>()
+  /** Bumped after a rules change so the management panel reloads them. */
+  const [rulesVersion, setRulesVersion] = useState(0)
   const managementRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -148,7 +151,8 @@ function GroupManagementContent() {
     groupData: Omit<
       UserBetGroup,
       'groupId' | 'userId' | 'roleGroupId' | 'requestStatusId'
-    >
+    >,
+    ruleIds: string[] = []
   ) => {
     const result = await confirm({
       title: 'Atenção',
@@ -161,12 +165,37 @@ function GroupManagementContent() {
     if (!result) return
 
     if (!selectedGroup) return
+    const groupId = selectedGroup.groupId
     const updatedGroup = await updateGroupInfo({
       ...groupData,
-      groupId: selectedGroup.groupId,
+      groupId,
     })
     if (!updatedGroup) return
     setSelectedGroup(updatedGroup)
+
+    // Empty list = rules could not be loaded in the modal: leave them.
+    if (ruleIds.length === 0) return
+
+    try {
+      const rulesResult = await updateGroupRules(groupId, ruleIds)
+      if (!rulesResult.changed) return
+
+      showToast({
+        type: 'success',
+        message: rulesResult.appliedNow
+          ? `Regras atualizadas: já valem para ${rulesResult.activeYear}.`
+          : `Regras salvas. Como já há apostas em ${rulesResult.activeYear}, elas valem a partir de ${rulesResult.activeYear + 1}.`,
+      })
+      setRulesVersion((version) => version + 1)
+    } catch (error) {
+      showToast({
+        type: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Falha ao salvar as regras do grupo',
+      })
+    }
   }
 
   const handleJoinRequest = async (groupId: string) => {
@@ -315,6 +344,7 @@ function GroupManagementContent() {
             className="border-primary-500/20 scroll-mt-24 rounded-3xl border bg-[#141414] p-4 shadow-xl sm:p-6"
           >
             <MyGroupRequestCards
+              key={`${selectedGroup.groupId}-${rulesVersion}`}
               userBetGroup={selectedGroup}
               onUpdateGroupInfo={handleUpdateGroupInfo}
               onGroupChange={setSelectedGroup}

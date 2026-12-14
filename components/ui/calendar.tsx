@@ -1,5 +1,4 @@
 // components/ui/calendar.tsx
-import { Button } from '@/components/shared/Button'
 import { cn } from '@/lib/utils'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import {
@@ -12,40 +11,37 @@ import {
 
 export type CalendarProps = DayPickerProps
 
+const navButton =
+  'grid h-8 w-8 place-items-center rounded-lg text-primary-300 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-30'
+
 function CustomNav() {
   const { previousMonth, nextMonth, goToMonth } = useDayPicker()
 
   return (
-    <nav className="flex items-center justify-between absolute inset-x-12 z-10">
-      <Button
-        variant="ghost"
-        size="sm"
-        className={cn(
-          'bg-transparent p-0 opacity-60 hover:opacity-100 border-0 hover:bg-slate-100 transition-all duration-200'
-        )}
+    <nav className="absolute inset-x-3 top-3 z-10 flex items-center justify-between">
+      <button
+        type="button"
+        className={navButton}
         disabled={!previousMonth}
         onClick={() => previousMonth && goToMonth(previousMonth)}
         aria-label={labelPrevious(previousMonth)}
       >
-        <ChevronLeft className="size-4 text-primary-700" />
-      </Button>
-
-      <Button
-        variant="ghost"
-        size="sm"
-        className={cn(
-          'bg-transparent p-0 opacity-60 hover:opacity-100 border-0 hover:bg-slate-100 transition-all duration-200'
-        )}
+        <ChevronLeft className="size-4" />
+      </button>
+      <button
+        type="button"
+        className={navButton}
         disabled={!nextMonth}
         onClick={() => nextMonth && goToMonth(nextMonth)}
         aria-label={labelNext(nextMonth)}
       >
-        <ChevronRight className="size-4 text-primary-700" />
-      </Button>
+        <ChevronRight className="size-4" />
+      </button>
     </nav>
   )
 }
 
+/** Dark calendar matching the site (teal accents on #141414). */
 function Calendar({
   className,
   classNames,
@@ -55,28 +51,27 @@ function Calendar({
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
-      className={cn('p-2', className)}
+      className={cn('relative p-3', className)}
       classNames={{
         months: 'flex flex-col sm:flex-row gap-4',
-        month: 'space-y-4 w-full',
-        month_caption:
-          'flex justify-center pt-1 relative items-center mb-4 min-h-10',
-        caption_label: 'text-base font-bold text-slate-900 tracking-tight',
-        month_grid: 'w-full border-collapse mt-4',
+        month: 'space-y-3 w-full',
+        month_caption: 'flex justify-center items-center min-h-8',
+        caption_label: 'text-sm font-bold capitalize tracking-tight text-white',
+        month_grid: 'w-full border-collapse mt-2',
         weekdays: 'grid grid-cols-7',
         weekday:
-          'text-slate-900 font-medium text-[0.75rem] tracking-wide text-center py-2',
-        week: 'grid grid-cols-7 mt-0',
-        day_button: cn(
-          'size-8 p-0 font-normal hover:bg-slate-100 transition-all duration-200 rounded-lg mx-auto'
-        ),
+          'text-gray-500 font-semibold text-[0.7rem] uppercase tracking-wide text-center py-2',
+        week: 'grid grid-cols-7 mt-0.5',
         day: 'text-center p-0 relative flex items-center justify-center',
+        day_button:
+          'size-9 rounded-lg p-0 text-sm font-medium text-gray-200 transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-primary-400 focus-visible:outline-none',
         selected:
-          'bg-slate-900 text-white hover:bg-slate-800 focus:bg-slate-800 font-medium shadow-sm rounded-lg',
+          '[&>button]:bg-primary-500 [&>button]:text-white [&>button]:font-bold [&>button]:shadow-[0_0_14px_rgba(56,203,211,0.35)] [&>button:hover]:bg-primary-500',
         today:
-          'bg-slate-50 text-slate-900 font-semibold ring-2 ring-slate-300 rounded-lg',
-        outside: 'text-slate-400 opacity-50',
-        disabled: 'text-slate-300 opacity-40',
+          '[&>button]:ring-1 [&>button]:ring-primary-400/60 [&>button]:text-primary-100',
+        outside: '[&>button]:text-gray-600',
+        disabled:
+          '[&>button]:text-gray-700 [&>button]:line-through [&>button]:pointer-events-none',
         hidden: 'invisible',
         ...classNames,
       }}

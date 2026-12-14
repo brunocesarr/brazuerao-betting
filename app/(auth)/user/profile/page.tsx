@@ -1,118 +1,141 @@
-// src/app/profile/page.tsx
-
 'use client'
 
-import { Button } from '@/components/shared/Button'
+import ProfileAdminCard from '@/components/user/profile/ProfileAdminCard'
+import ProfileBetStatus from '@/components/user/profile/ProfileBetStatus'
 import { ProfileForm } from '@/components/user/profile/ProfileForm'
+import ProfileGroups from '@/components/user/profile/ProfileGroups'
 import { ProfileHeader } from '@/components/user/profile/ProfileHeader'
 import { ProfileSkeleton } from '@/components/user/profile/ProfileSkeleton'
+import { DefaultValues } from '@/constants/constants'
 import { useAuth } from '@/lib/contexts/AuthContext'
-import { useRouter } from 'next/navigation'
+import { useSeason } from '@/lib/contexts/SeasonContext'
+import { useIsSiteAdmin } from '@/lib/hooks/useIsSiteAdmin'
+import {
+  AlertTriangle,
+  BookOpen,
+  ChevronRight,
+  ListOrdered,
+  Trophy,
+  UserCog,
+  Users,
+} from 'lucide-react'
+import Link from 'next/link'
 
 export default function ProfilePage() {
-  const router = useRouter()
-  const { user, userGroups, isLoading, updateProfile } = useAuth()
+  const { user, userGroups, userBets, isLoading, updateProfile } = useAuth()
+  const { year: seasonYear, season } = useSeason()
+  // Hooks must run before any early return below.
+  const { isSiteAdmin } = useIsSiteAdmin(user?.id)
 
-  if (isLoading) {
+  if (isLoading && !user) {
     return (
-      <div className="min-h-screen mx-auto max-w-2xl px-4 py-8">
-        <ProfileSkeleton />
+      <div className="min-h-screen bg-[#1a1a1a] pt-6 pb-16 sm:pt-10">
+        <div className="mx-auto max-w-6xl px-3 sm:px-4">
+          <ProfileSkeleton />
+        </div>
       </div>
     )
   }
 
   if (!user) {
     return (
-      <div className="min-h-screen mx-auto max-w-2xl px-4 py-8">
-        <div className="rounded-lg bg-red-50 p-4 text-center">
-          <p className="text-red-800">Falha ao carregar perfil</p>
+      <div className="min-h-screen bg-[#1a1a1a] px-3 pt-10">
+        <div className="mx-auto flex max-w-md flex-col items-center gap-3 rounded-3xl border border-red-500/20 bg-red-500/[0.07] p-8 text-center">
+          <AlertTriangle className="h-8 w-8 text-red-300" />
+          <p className="font-semibold text-red-100">Falha ao carregar perfil</p>
+          <p className="text-sm text-gray-400">
+            Recarregue a página ou entre novamente.
+          </p>
         </div>
       </div>
     )
   }
 
+  const seasonBets = (userBets ?? []).filter((bet) => bet.season === seasonYear)
+  const adminCount = userGroups.filter(
+    (group) =>
+      group.isOwner ||
+      (!!group.roleGroupId &&
+        group.roleGroupId === DefaultValues.adminGroupRule?.id)
+  ).length
+
+  const quickLinks = [
+    { href: '/betting', label: 'Minha aposta', icon: ListOrdered },
+    { href: '/user/groups', label: 'Grupos', icon: Users },
+    { href: '/leaderboard', label: 'Ranking', icon: Trophy },
+    { href: `/rules?season=${seasonYear}`, label: 'Regras', icon: BookOpen },
+  ]
+
   return (
-    <div className="bg-[#1a1a1a]">
-      <div className="min-h-screen mx-auto max-w-2xl px-4 py-8">
-        <div className="mb-6">
-          <h1 className="text-3xl font-bold text-white">Conta</h1>
-          <p className="mt-1 text-white/70">
-            Gerencie suas informações de conta
-          </p>
-        </div>
+    <div className="min-h-screen bg-[#1a1a1a] pt-6 pb-16 sm:pt-10">
+      <div className="mx-auto max-w-6xl space-y-6 px-3 sm:px-4">
+        <ProfileHeader
+          user={user}
+          stats={[
+            { label: 'Grupos', value: userGroups.length },
+            { label: 'Administro', value: adminCount },
+            { label: `Apostas ${seasonYear}`, value: seasonBets.length },
+          ]}
+        />
 
-        <div className="space-y-6">
-          <ProfileHeader user={user} />
-
-          <div className="rounded-lg bg-white p-6 shadow">
-            <h2 className="mb-4 text-lg font-semibold text-black">
-              Informações da conta
-            </h2>
-            <ProfileForm
-              user={user}
-              onSubmit={updateProfile}
-              isUpdating={isLoading}
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
+          <main className="space-y-6">
+            <ProfileGroups
+              groups={userGroups}
+              season={season}
+              seasonYear={seasonYear}
             />
 
-            <div className="flex flex-col items-center md:items-end mt-4">
-              <Button
-                className="flex w-full md:w-fit"
-                type="button"
-                variant="outline"
-                onClick={() => router.push('/betting')}
-              >
-                Ir para minhas apostas
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-col rounded-lg bg-white p-6 shadow">
-            <h2 className="text-lg font-semibold text-black">Meus Grupos</h2>
-            {userGroups.length > 0 ? (
-              userGroups.map((userGroup, index) => (
-                <div
-                  key={index}
-                  className="p-2 bg-gray-50/80 rounded-md border border-gray-100 mt-4 min-h-[60px] items-start flex flex-col justify-center"
-                >
-                  <p className="text-md">
-                    <b>Nome:</b> {userGroup.name}
+            <section className="rounded-3xl border border-white/10 bg-[#141414] p-4 shadow-xl sm:p-6">
+              <div className="mb-5 flex items-start gap-3">
+                <span className="bg-primary-500/15 text-primary-300 grid h-9 w-9 shrink-0 place-items-center rounded-xl">
+                  <UserCog className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="text-base font-bold text-white sm:text-lg">
+                    Informações da conta
+                  </h2>
+                  <p className="text-xs text-gray-400">
+                    Seu nome aparece nos rankings e nas apostas dos grupos.
                   </p>
-                  {userGroup.challenge && (
-                    <p className="text-sm font-thin">
-                      <b>Desafio:</b> {userGroup.challenge}
-                    </p>
-                  )}
                 </div>
-              ))
-            ) : (
-              <p className="text-sm font-thin">
-                Você ainda não tem grupos cadastrados ou faz parte de um. Crie
-                já seu grupo de aposta ou peça para entrar em um existente.
-              </p>
-            )}
-            <div className="flex flex-col md:flex-row justify-around gap-2 mt-8">
-              <Button
-                className="flex-1"
-                type="button"
-                variant="secondary"
-                onClick={() => router.push('/user/groups')}
-              >
-                {userGroups.length === 0
-                  ? 'Criar um grupo'
-                  : 'Gerenciar meus grupos'}
-              </Button>
-              <Button
-                className="flex-1"
-                type="button"
-                variant="outline"
-                onClick={() =>
-                  router.push('/user/groups?activeTab=find-groups')
-                }
-              >
-                Procurar um grupo
-              </Button>
-            </div>
-          </div>
+              </div>
+              <ProfileForm
+                user={user}
+                onSubmit={updateProfile}
+                isUpdating={isLoading}
+              />
+            </section>
+          </main>
+
+          <aside className="space-y-6 lg:sticky lg:top-24">
+            {isSiteAdmin && <ProfileAdminCard />}
+
+            <ProfileBetStatus
+              bets={seasonBets}
+              seasonYear={seasonYear}
+              seasonStatus={season?.status}
+            />
+
+            <nav
+              aria-label="Atalhos"
+              className="rounded-3xl border border-white/10 bg-[#141414] p-2"
+            >
+              {quickLinks.map(({ href, label, icon: Icon }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  className="group flex items-center gap-3 rounded-2xl px-3 py-3 text-sm font-semibold text-gray-200 transition-colors hover:bg-white/5 hover:text-white"
+                >
+                  <span className="text-primary-300 grid h-8 w-8 place-items-center rounded-lg bg-white/5">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="flex-1">{label}</span>
+                  <ChevronRight className="h-4 w-4 text-gray-500 transition-transform group-hover:translate-x-0.5" />
+                </Link>
+              ))}
+            </nav>
+          </aside>
         </div>
       </div>
     </div>

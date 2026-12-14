@@ -1,13 +1,31 @@
 'use client'
 
-import { Button } from '@/components/shared/Button'
-import Checkbox from '@/components/shared/Checkbox'
+import { formatPoints, getRuleMeta } from '@/components/rules/rules.utils'
 import DatePickerButton from '@/components/shared/DatePickerButton'
-import { Input } from '@/components/shared/Input'
+import { Switch } from '@/components/ui/switch'
 import { useSeason } from '@/lib/contexts/SeasonContext'
+import { cn } from '@/lib/utils'
+import { getAllBetRules } from '@/services/brazuerao.service'
+import {
+  getGroupRuleSettings,
+  type GroupRuleSettings,
+} from '@/services/rules-admin.service'
 import { RuleBet, UserBetGroup } from '@/types/domain'
-import { Globe, Lock, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  CalendarClock,
+  Check,
+  Eye,
+  Gift,
+  Globe,
+  History,
+  Lightbulb,
+  Loader2,
+  Lock,
+  Sparkles,
+  Trophy,
+  X,
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 // ============================================================================
 // TYPES
@@ -23,11 +41,16 @@ interface GroupFormData {
 }
 
 interface CreateEditGroupModalProps {
+  /** Rule catalog; when empty (edit mode) the modal loads it itself. */
   rules: RuleBet[]
   isOpen: boolean
   mode: 'create' | 'edit'
   existingGroup?: UserBetGroup
   onClose: () => void
+  /**
+   * `rules` holds the selected rule ids. In edit mode an empty list means
+   * "rules could not be loaded, leave them as they are".
+   */
   onSubmit: (
     group: Omit<
       UserBetGroup,
@@ -36,6 +59,18 @@ interface CreateEditGroupModalProps {
     rules: string[]
   ) => void
 }
+
+const NAME_MAX = 100
+const CHALLENGE_MAX = 500
+
+const formatDeadline = (date: Date) =>
+  date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 
 // ============================================================================
 // COMPONENT
@@ -53,31 +88,93 @@ export default function CreateEditGroupModal({
   const [errors, setErrors] = useState<
     Partial<Record<keyof GroupFormData, string>>
   >({})
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const nameInputRef = useRef<HTMLInputElement>(null)
+
+  const isEditMode = mode === 'edit'
+
+  // ============================================================================
+  // RULE CATALOG + GROUP RULES
+  // ============================================================================
+
+  const [catalog, setCatalog] = useState<RuleBet[]>(rules)
+  const [ruleSettings, setRuleSettings] = useState<GroupRuleSettings | null>(
+    null
+  )
+  const [rulesLoading, setRulesLoading] = useState(false)
+  const [rulesFailed, setRulesFailed] = useState(false)
+
+  useEffect(() => {
+    if (rules.length > 0) setCatalog(rules)
+  }, [rules])
+
+  // The edit flow passes rules={[]}: load the catalog here.
+  useEffect(() => {
+    if (!isOpen || rules.length > 0) return
+    let cancelled = false
+    getAllBetRules()
+      .then((list) => {
+        if (!cancelled) setCatalog(list)
+      })
+      .catch(() => {
+        if (!cancelled) setRulesFailed(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, rules.length])
+
+  // Rules currently linked to the group + whether a change applies now.
+  useEffect(() => {
+    if (!isOpen || !isEditMode || !existingGroup) {
+      setRuleSettings(null)
+      return
+    }
+    let cancelled = false
+    setRulesLoading(true)
+    setRulesFailed(false)
+
+    getGroupRuleSettings(existingGroup.groupId)
+      .then((settings) => {
+        if (cancelled) return
+        setRuleSettings(settings)
+        setFormData((prev) => ({ ...prev, selectedRules: settings.ruleIds }))
+      })
+      .catch(() => {
+        if (!cancelled) setRulesFailed(true)
+      })
+      .finally(() => {
+        if (!cancelled) setRulesLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, isEditMode, existingGroup?.groupId])
 
   // ============================================================================
   // MEMOIZED VALUES
   // ============================================================================
 
-  /**
-   * Get default selected rules (memoized)
-   */
   const defaultRules = useMemo(
-    () => rules.filter((rule) => rule.isDefault).map((rule) => rule.id),
-    [rules]
+    () => catalog.filter((rule) => rule.isDefault).map((rule) => rule.id),
+    [catalog]
   )
 
-  /**
-   * Get initial form data based on mode
-   */
+  const sortedRules = useMemo(
+    () => [...catalog].sort((a, b) => a.priority - b.priority),
+    [catalog]
+  )
+
   const initialFormData = useMemo((): GroupFormData => {
-    if (mode === 'edit' && existingGroup) {
+    if (isEditMode && existingGroup) {
       return {
         name: existingGroup.name,
         challenge: existingGroup.challenge ?? '',
         isPrivate: existingGroup.isPrivate,
         deadlineAt: new Date(existingGroup.deadlineAt),
         allowPublicViewing: existingGroup.allowPublicViewing,
-        selectedRules: defaultRules,
+        selectedRules: ruleSettings?.ruleIds ?? defaultRules,
       }
     }
 
@@ -89,35 +186,70 @@ export default function CreateEditGroupModal({
       allowPublicViewing: true,
       selectedRules: defaultRules,
     }
-  }, [mode, existingGroup, defaultRules])
+  }, [isEditMode, existingGroup, defaultRules, ruleSettings])
 
   const [formData, setFormData] = useState<GroupFormData>(initialFormData)
+
+  /** Last minute of the season year, local time. */
+  const maxDeadline = useMemo(
+    () => new Date(seasonYear, 11, 31, 23, 59, 0, 0),
+    [seasonYear]
+  )
+
+  const deadlinePresets = useMemo(() => {
+    const now = new Date()
+    const inDays = (days: number) => {
+      const date = new Date(now)
+      date.setDate(date.getDate() + days)
+      date.setHours(23, 59, 0, 0)
+      return date
+    }
+    return [
+      { label: 'Em 7 dias', date: inDays(7) },
+      { label: 'Em 30 dias', date: inDays(30) },
+      { label: '28/01 17:59', date: new Date(seasonYear, 0, 28, 17, 59, 0, 0) },
+      {
+        label: 'Antes da 1ª rodada',
+        date: new Date(seasonYear, 2, 31, 23, 59, 0, 0),
+      },
+    ].filter(
+      (preset) =>
+        preset.date.getTime() > now.getTime() &&
+        preset.date.getTime() <= maxDeadline.getTime()
+    )
+  }, [seasonYear, maxDeadline])
 
   // ============================================================================
   // EFFECTS
   // ============================================================================
 
-  /**
-   * Reset form when modal opens/closes or mode changes
-   * Using requestAnimationFrame to defer state updates
-   */
+  /** Reset only when the modal opens (not when async data arrives). */
+  const wasOpen = useRef(false)
   useEffect(() => {
-    if (isOpen) {
-      // Defer state update to avoid cascading renders
+    if (isOpen && !wasOpen.current) {
       requestAnimationFrame(() => {
         setFormData(initialFormData)
         setErrors({})
+        setIsSubmitting(false)
+        nameInputRef.current?.focus()
       })
     }
+    wasOpen.current = isOpen
   }, [isOpen, initialFormData])
+
+  useEffect(() => {
+    if (!isOpen) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [isOpen])
 
   // ============================================================================
   // HANDLERS
   // ============================================================================
 
-  /**
-   * Validate form data
-   */
   const validateForm = useCallback((): boolean => {
     const newErrors: Partial<Record<keyof GroupFormData, string>> = {}
 
@@ -125,32 +257,54 @@ export default function CreateEditGroupModal({
       newErrors.name = 'Nome do grupo é obrigatório'
     } else if (formData.name.trim().length < 3) {
       newErrors.name = 'Nome deve ter no mínimo 3 caracteres'
-    } else if (formData.name.trim().length > 100) {
-      newErrors.name = 'Nome deve ter no máximo 100 caracteres'
+    } else if (formData.name.trim().length > NAME_MAX) {
+      newErrors.name = `Nome deve ter no máximo ${NAME_MAX} caracteres`
     }
 
     if (mode === 'create' && formData.deadlineAt <= new Date()) {
       newErrors.deadlineAt = 'Data de encerramento deve ser no futuro'
     }
 
-    if (formData.challenge && formData.challenge.length > 500) {
-      newErrors.challenge = 'Desafio deve ter no máximo 500 caracteres'
+    if (formData.challenge && formData.challenge.length > CHALLENGE_MAX) {
+      newErrors.challenge = `Desafio deve ter no máximo ${CHALLENGE_MAX} caracteres`
     }
 
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
   }, [formData, mode])
 
-  /**
-   * Handle form submission
-   */
+  const handleClose = useCallback(() => {
+    setErrors({})
+    onClose()
+  }, [onClose])
+
+  /** Esc closes, unless the date picker dialog (Radix) is open on top. */
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return
+      handleClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen, handleClose])
+
+  const isRuleChecked = (rule: RuleBet) =>
+    rule.isDefault || formData.selectedRules.includes(rule.id)
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (isSubmitting) return
 
     if (!validateForm()) {
+      if (!formData.name.trim() || formData.name.trim().length < 3) {
+        nameInputRef.current?.focus()
+      }
       return
     }
 
+    setIsSubmitting(true)
     const groupData = {
       name: formData.name.trim(),
       challenge: formData.challenge.trim() || null,
@@ -159,33 +313,29 @@ export default function CreateEditGroupModal({
       allowPublicViewing: formData.allowPublicViewing,
     }
 
-    onSubmit(groupData, formData.selectedRules)
+    // Defaults are always on; in edit mode skip rules if they never loaded.
+    const selected = Array.from(
+      new Set([...formData.selectedRules, ...defaultRules])
+    )
+    const rulesToSend =
+      isEditMode && (!ruleSettings || rulesFailed) ? [] : selected
+
+    onSubmit(groupData, rulesToSend)
     handleClose()
   }
 
-  /**
-   * Close modal and reset form
-   */
-  const handleClose = () => {
-    setFormData(initialFormData)
-    setErrors({})
-    onClose()
+  const setPrivacy = (isPrivate: boolean) => {
+    setFormData((prev) =>
+      prev.isPrivate === isPrivate
+        ? prev
+        : {
+            ...prev,
+            isPrivate,
+            allowPublicViewing: isPrivate ? true : prev.allowPublicViewing,
+          }
+    )
   }
 
-  /**
-   * Toggle privacy setting
-   */
-  const handleTogglePrivacy = () => {
-    setFormData((prev) => ({
-      ...prev,
-      isPrivate: !prev.isPrivate,
-      allowPublicViewing: !prev.isPrivate ? true : prev.allowPublicViewing,
-    }))
-  }
-
-  /**
-   * Toggle rule selection
-   */
   const handleRuleToggle = (ruleId: string) => {
     setFormData((prev) => ({
       ...prev,
@@ -195,14 +345,14 @@ export default function CreateEditGroupModal({
     }))
   }
 
-  /**
-   * Update form field
-   */
   const updateField = <K extends keyof GroupFormData>(
     field: K,
     value: GroupFormData[K]
   ) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
+    if (errors[field]) {
+      setErrors((prev) => ({ ...prev, [field]: undefined }))
+    }
   }
 
   // ============================================================================
@@ -211,212 +361,516 @@ export default function CreateEditGroupModal({
 
   if (!isOpen) return null
 
-  const isEditMode = mode === 'edit'
-  const modalTitle = isEditMode ? 'Editar Grupo' : 'Criar Novo Grupo'
-  const submitButtonText = isEditMode ? 'Salvar Alterações' : 'Criar Grupo'
+  const modalTitle = isEditMode ? 'Editar grupo' : 'Criar novo grupo'
+  const submitButtonText = isEditMode ? 'Salvar alterações' : 'Criar grupo'
+  const deadlineInFuture = formData.deadlineAt.getTime() > Date.now()
+  const checkedCount = sortedRules.filter(isRuleChecked).length
+  const rulesChanged =
+    isEditMode &&
+    !!ruleSettings &&
+    (() => {
+      const before = new Set(ruleSettings.ruleIds)
+      const after = sortedRules.filter(isRuleChecked).map((rule) => rule.id)
+      return after.length !== before.size || after.some((id) => !before.has(id))
+    })()
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg bg-white shadow-xl">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) handleClose()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="group-modal-title"
+        className="animate-slide-in-up border-primary-500/20 flex max-h-[95vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border bg-[#141414] shadow-2xl sm:max-h-[90vh] sm:rounded-3xl"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-gray-200 bg-primary-700 p-6">
-          <h2 className="text-xl font-semibold text-white">{modalTitle}</h2>
-          <button
-            type="button"
-            onClick={handleClose}
-            className="text-white transition-colors hover:text-red-300"
-            aria-label="Fechar"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        <div className="from-primary-800 relative overflow-hidden border-b border-white/10 bg-gradient-to-br via-[#0f1c1d] to-[#141414] px-5 py-5 sm:px-6">
+          <div
+            aria-hidden
+            className="bg-primary-500/20 pointer-events-none absolute -top-16 -right-10 h-40 w-40 rounded-full blur-3xl"
+          />
+          <div className="relative flex items-start justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="bg-primary-500/20 text-primary-200 grid h-11 w-11 place-items-center rounded-2xl">
+                {isEditMode ? (
+                  <Sparkles className="h-5 w-5" />
+                ) : (
+                  <Trophy className="h-5 w-5" />
+                )}
+              </span>
+              <div>
+                <p className="text-primary-300 text-[11px] font-semibold tracking-[0.2em] uppercase">
+                  Temporada {seasonYear}
+                </p>
+                <h2
+                  id="group-modal-title"
+                  className="text-xl font-black text-white"
+                >
+                  {modalTitle}
+                </h2>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleClose}
+              className="grid h-9 w-9 place-items-center rounded-xl text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
+              aria-label="Fechar"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
-        {/* Body - Scrollable */}
         <form
           onSubmit={handleSubmit}
-          className="flex flex-1 flex-col overflow-hidden"
+          noValidate
+          className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="space-y-5 overflow-y-auto p-6">
-            {/* Group Name */}
-            <div>
-              <Input
-                id="groupName"
-                label="Nome do Grupo*"
-                type="text"
-                value={formData.name}
-                onChange={(e) => updateField('name', e.target.value)}
-                placeholder="Ex: Liga dos Amigos 2026"
-                helperText={
-                  errors.name ||
-                  'Este nome será exibido nas classificações e apostas'
-                }
-                error={errors.name}
-                required
-                maxLength={100}
-              />
-            </div>
-
-            {/* Challenge/Description */}
-            <div>
-              <label
-                htmlFor="challenge"
-                className="mb-2 block text-sm font-medium text-gray-700"
-              >
-                Prenda / Desafio
-              </label>
-              <textarea
-                id="challenge"
-                value={formData.challenge}
-                onChange={(e) => updateField('challenge', e.target.value)}
-                placeholder="Descreva a prenda ou desafio que deve ser paga pelos perdedores..."
-                className={`w-full resize-none rounded-lg border px-4 py-2 transition-all focus:border-transparent focus:ring-2 focus:ring-primary-500 ${
-                  errors.challenge ? 'border-red-500' : 'border-gray-300'
-                }`}
-                rows={3}
-                maxLength={500}
-              />
-              {errors.challenge ? (
-                <p className="mt-1 text-sm text-red-600">{errors.challenge}</p>
-              ) : (
-                <p className="mt-1 text-xs text-gray-500">
-                  {formData.challenge.length}/500 caracteres
-                </p>
-              )}
-            </div>
-
-            {/* Deadline */}
-            <div className="w-full">
-              <label className="mb-2 block text-sm font-medium text-gray-700">
-                Data de Encerramento das Apostas*
-              </label>
-              <DatePickerButton
-                value={formData.deadlineAt}
-                onChange={(date) => updateField('deadlineAt', date)}
-                placeholder="Selecione a data"
-                minDate={
-                  mode === 'create' ? new Date() : new Date(formData.deadlineAt)
-                }
-                maxDate={new Date(`${seasonYear}-12-31`)}
-              />
-              {errors.deadlineAt && (
-                <p className="mt-1 text-sm text-red-600">{errors.deadlineAt}</p>
-              )}
-              <p className="mt-1 text-xs text-gray-500">
-                Após esta data, não será possível enviar ou editar apostas
-              </p>
-            </div>
-
-            {/* Privacy Section */}
-            <div className="space-y-3">
-              <h3 className="text-sm font-semibold text-gray-900">
-                Configurações de Privacidade
-              </h3>
-
-              {/* Privacy Toggle */}
-              <div className="flex items-center justify-between rounded-lg border border-gray-200 bg-gradient-to-r from-gray-50 to-gray-100 p-4">
-                <div className="flex items-center gap-3">
-                  {formData.isPrivate ? (
-                    <Lock className="h-5 w-5 text-gray-600" />
-                  ) : (
-                    <Globe className="h-5 w-5 text-gray-600" />
-                  )}
-                  <div>
-                    <p className="font-medium text-gray-900">Grupo Privado</p>
-                    <p className="text-sm text-gray-600">
-                      {formData.isPrivate
-                        ? 'Somente membros aceitos podem participar'
-                        : 'Qualquer usuário pode solicitar entrada'}
-                    </p>
-                  </div>
+          <div className="flex-1 space-y-6 overflow-y-auto px-5 py-6 sm:px-6">
+            {/* 1. Identity */}
+            <FormSection step={1} title="Identidade do grupo">
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <label
+                    htmlFor="groupName"
+                    className="text-sm font-semibold text-gray-200"
+                  >
+                    Nome do grupo <span className="text-primary-300">*</span>
+                  </label>
+                  <span className="text-[11px] text-gray-500 tabular-nums">
+                    {formData.name.length}/{NAME_MAX}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleTogglePrivacy}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 ${
-                    formData.isPrivate ? 'bg-primary-600' : 'bg-gray-300'
-                  }`}
-                  aria-label="Toggle privacy"
-                  aria-pressed={formData.isPrivate}
+                <input
+                  ref={nameInputRef}
+                  id="groupName"
+                  type="text"
+                  value={formData.name}
+                  onChange={(e) => updateField('name', e.target.value)}
+                  placeholder={`Ex: Liga dos Amigos ${seasonYear}`}
+                  maxLength={NAME_MAX}
+                  aria-invalid={!!errors.name}
+                  aria-describedby="groupName-help"
+                  className={cn(
+                    'h-12 w-full rounded-xl border bg-white/5 px-4 text-base text-white placeholder:text-gray-500 transition-colors outline-none focus:ring-2 sm:text-sm',
+                    errors.name
+                      ? 'border-red-500/60 focus:ring-red-500/60'
+                      : 'focus:ring-primary-400 border-white/15 hover:border-white/25 focus:border-transparent'
+                  )}
+                />
+                <p
+                  id="groupName-help"
+                  className={cn(
+                    'mt-1.5 text-xs',
+                    errors.name ? 'text-red-300' : 'text-gray-500'
+                  )}
                 >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      formData.isPrivate ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
+                  {errors.name ||
+                    'Este nome será exibido nas classificações e apostas.'}
+                </p>
               </div>
 
-              {/* Public Viewing Option */}
-              {!formData.isPrivate && (
-                <div className="ml-5 animate-in fade-in slide-in-from-top-2 duration-200">
-                  <Checkbox
-                    id="allow-public-viewing"
-                    label="Permitir que usuários não cadastrados visualizem a classificação do grupo"
-                    checked={formData.allowPublicViewing}
-                    onChange={() =>
-                      updateField(
-                        'allowPublicViewing',
-                        !formData.allowPublicViewing
-                      )
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <label
+                    htmlFor="challenge"
+                    className="flex items-center gap-1.5 text-sm font-semibold text-gray-200"
+                  >
+                    <Gift className="h-4 w-4 text-yellow-300" />
+                    Prenda / desafio
+                  </label>
+                  <span
+                    className={cn(
+                      'text-[11px] tabular-nums',
+                      formData.challenge.length > CHALLENGE_MAX * 0.9
+                        ? 'text-yellow-300'
+                        : 'text-gray-500'
+                    )}
+                  >
+                    {formData.challenge.length}/{CHALLENGE_MAX}
+                  </span>
+                </div>
+                <textarea
+                  id="challenge"
+                  value={formData.challenge}
+                  onChange={(e) => updateField('challenge', e.target.value)}
+                  placeholder="Ex: o lanterna paga o churrasco da galera 🍖"
+                  rows={3}
+                  maxLength={CHALLENGE_MAX}
+                  aria-invalid={!!errors.challenge}
+                  className={cn(
+                    'w-full resize-none rounded-xl border bg-white/5 px-4 py-3 text-base text-white placeholder:text-gray-500 transition-colors outline-none focus:ring-2 sm:text-sm',
+                    errors.challenge
+                      ? 'border-red-500/60 focus:ring-red-500/60'
+                      : 'focus:ring-primary-400 border-white/15 hover:border-white/25 focus:border-transparent'
+                  )}
+                />
+                {errors.challenge && (
+                  <p className="mt-1.5 text-xs text-red-300">
+                    {errors.challenge}
+                  </p>
+                )}
+              </div>
+            </FormSection>
+
+            {/* 2. Deadline */}
+            <FormSection step={2} title="Prazo das apostas">
+              <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-3">
+                    <CalendarClock className="text-primary-300 h-5 w-5 shrink-0" />
+                    <div>
+                      <p className="text-sm font-semibold text-white">
+                        {formatDeadline(formData.deadlineAt)}
+                      </p>
+                      <p className="text-xs text-gray-400">
+                        Depois disso, ninguém envia ou edita apostas.
+                      </p>
+                    </div>
+                  </div>
+                  <DatePickerButton
+                    value={formData.deadlineAt}
+                    onChange={(date) => updateField('deadlineAt', date)}
+                    placeholder="Prazo das apostas"
+                    minDate={
+                      mode === 'create'
+                        ? new Date()
+                        : new Date(
+                            Math.min(
+                              Date.now(),
+                              new Date(
+                                existingGroup?.deadlineAt ?? Date.now()
+                              ).getTime()
+                            )
+                          )
                     }
+                    maxDate={maxDeadline}
                   />
                 </div>
-              )}
-            </div>
 
-            {/* Rules Section */}
-            {rules.length > 0 && (
-              <div className="space-y-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-gray-900">
-                    Regras do Grupo
-                  </h3>
-                  <p className="mt-1 text-xs text-gray-500">
-                    Selecione as regras que se aplicam a este grupo
+                {!isEditMode && deadlinePresets.length > 0 && (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {deadlinePresets.map((preset) => {
+                      const active =
+                        preset.date.getTime() === formData.deadlineAt.getTime()
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => updateField('deadlineAt', preset.date)}
+                          aria-pressed={active}
+                          className={cn(
+                            'rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors',
+                            active
+                              ? 'border-primary-400/50 bg-primary-500/20 text-primary-100'
+                              : 'border-white/10 bg-white/5 text-gray-300 hover:text-white'
+                          )}
+                        >
+                          {preset.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+              {errors.deadlineAt ? (
+                <p className="text-xs text-red-300">{errors.deadlineAt}</p>
+              ) : (
+                !deadlineInFuture &&
+                !isEditMode && (
+                  <p className="text-xs text-yellow-200">
+                    Escolha uma data futura para o prazo.
+                  </p>
+                )
+              )}
+            </FormSection>
+
+            {/* 3. Privacy */}
+            <FormSection step={3} title="Privacidade">
+              <div
+                role="radiogroup"
+                aria-label="Privacidade do grupo"
+                className="grid gap-3 sm:grid-cols-2"
+              >
+                <PrivacyOption
+                  active={!formData.isPrivate}
+                  icon={Globe}
+                  title="Público"
+                  description="Qualquer usuário encontra o grupo e pode pedir para entrar."
+                  onSelect={() => setPrivacy(false)}
+                />
+                <PrivacyOption
+                  active={formData.isPrivate}
+                  icon={Lock}
+                  title="Privado"
+                  description="Só participam membros aceitos por um administrador."
+                  onSelect={() => setPrivacy(true)}
+                />
+              </div>
+
+              {!formData.isPrivate && (
+                <label
+                  htmlFor="allow-public-viewing"
+                  className="animate-fade-in flex cursor-pointer items-center justify-between gap-4 rounded-2xl border border-white/10 bg-black/20 p-4"
+                >
+                  <span className="flex items-start gap-3">
+                    <Eye className="text-primary-300 mt-0.5 h-5 w-5 shrink-0" />
+                    <span>
+                      <span className="block text-sm font-semibold text-white">
+                        Classificação visível para visitantes
+                      </span>
+                      <span className="block text-xs text-gray-400">
+                        Pessoas sem conta podem ver o ranking do grupo.
+                      </span>
+                    </span>
+                  </span>
+                  <Switch
+                    id="allow-public-viewing"
+                    checked={formData.allowPublicViewing}
+                    onCheckedChange={(checked) =>
+                      updateField('allowPublicViewing', checked)
+                    }
+                    className="data-[state=checked]:bg-primary-500 data-[state=unchecked]:bg-white/20"
+                  />
+                </label>
+              )}
+            </FormSection>
+
+            {/* 4. Rules */}
+            <FormSection
+              step={4}
+              title="Regras de pontuação"
+              hint={
+                sortedRules.length > 0
+                  ? `${checkedCount} de ${sortedRules.length} selecionadas`
+                  : undefined
+              }
+            >
+              {isEditMode && ruleSettings && (
+                <div
+                  className={cn(
+                    'flex gap-3 rounded-2xl border p-3 text-sm',
+                    ruleSettings.appliesNow
+                      ? 'border-primary-400/30 bg-primary-500/[0.08] text-primary-50'
+                      : 'border-yellow-300/25 bg-yellow-300/[0.06] text-yellow-100'
+                  )}
+                >
+                  <History className="mt-0.5 h-4 w-4 shrink-0" />
+                  <p>
+                    {ruleSettings.appliesNow
+                      ? `Ninguém apostou ainda em ${ruleSettings.activeYear}: as mudanças já valem para esta temporada.`
+                      : `Já existem apostas em ${ruleSettings.activeYear}: elas continuam com as regras atuais. As mudanças valem a partir de ${ruleSettings.activeYear + 1}.`}
                   </p>
                 </div>
-                <div className="space-y-2 pl-2">
-                  {rules.map((rule: RuleBet) => (
-                    <Checkbox
-                      key={rule.id}
-                      id={`rule-${rule.id}`}
-                      label={rule.description}
-                      checked={formData.selectedRules.includes(rule.id)}
-                      disabled={rule.isDefault}
-                      onChange={() => handleRuleToggle(rule.id)}
+              )}
+
+              {rulesFailed ? (
+                <p className="rounded-2xl border border-red-500/20 bg-red-500/[0.06] p-3 text-sm text-red-200">
+                  Não foi possível carregar as regras. As outras alterações
+                  serão salvas normalmente e as regras ficam como estão.
+                </p>
+              ) : (isEditMode && rulesLoading) || sortedRules.length === 0 ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div
+                      key={i}
+                      className="h-16 animate-pulse rounded-2xl bg-white/5"
                     />
                   ))}
                 </div>
-              </div>
-            )}
+              ) : (
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {sortedRules.map((rule) => {
+                    const meta = getRuleMeta(rule.ruleType)
+                    const Icon = meta.icon
+                    const checked = isRuleChecked(rule)
+                    const locked = rule.isDefault
+                    return (
+                      <li key={rule.id}>
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={checked}
+                          aria-disabled={locked}
+                          onClick={() => !locked && handleRuleToggle(rule.id)}
+                          className={cn(
+                            'flex h-full w-full items-start gap-3 rounded-2xl border p-3 text-left transition-all',
+                            checked
+                              ? 'border-primary-400/40 bg-primary-500/10'
+                              : 'border-white/10 bg-black/20 hover:border-white/20',
+                            locked && 'cursor-default'
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'grid h-9 w-9 shrink-0 place-items-center rounded-xl border',
+                              meta.accent
+                            )}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm leading-snug font-semibold text-white">
+                              {rule.description}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-gray-400">
+                              {meta.label} · {formatPoints(rule.points)}
+                              {locked && (
+                                <span className="text-primary-300">
+                                  {' '}
+                                  · Sempre ativa
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                          <span
+                            aria-hidden
+                            className={cn(
+                              'grid h-5 w-5 shrink-0 place-items-center rounded-md border transition-colors',
+                              checked
+                                ? 'bg-primary-500 border-primary-400 text-white'
+                                : 'border-white/20'
+                            )}
+                          >
+                            {checked && <Check className="h-3.5 w-3.5" />}
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </FormSection>
 
-            {/* Info Box */}
-            <div className="rounded-lg border border-primary-700 bg-primary-700/10 p-4">
-              <p className="text-sm text-primary-800">
-                <strong>💡 Dica:</strong>{' '}
+            {/* Tip */}
+            <div className="border-primary-400/20 bg-primary-500/[0.07] text-primary-50 flex gap-3 rounded-2xl border p-4 text-sm">
+              <Lightbulb className="text-primary-300 mt-0.5 h-5 w-5 shrink-0" />
+              <p>
                 {isEditMode
-                  ? 'Alterações serão aplicadas imediatamente ao salvar.'
-                  : 'Você poderá editar essas configurações depois de criar o grupo.'}
+                  ? 'Nome, desafio, prazo e privacidade mudam na hora. Apostas já feitas nunca mudam de regra.'
+                  : 'Você pode editar essas configurações depois de criar o grupo.'}
               </p>
             </div>
           </div>
 
-          {/* Footer - Fixed */}
-          <div className="flex gap-3 border-t border-gray-200 bg-gray-50 p-6">
-            <Button
-              className="flex-1 border-red-700 text-red-900"
-              type="button"
-              variant="outline"
-              onClick={handleClose}
-            >
-              Cancelar
-            </Button>
-            <Button className="flex-1" type="submit" variant="primary">
-              {submitButtonText}
-            </Button>
+          {/* Footer */}
+          <div className="flex flex-col gap-3 border-t border-white/10 bg-[#101718]/95 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <p className="hidden min-w-0 truncate text-xs text-gray-400 sm:block">
+              {formData.isPrivate ? 'Privado' : 'Público'}
+              {sortedRules.length > 0 && ` · ${checkedCount} regra(s)`}
+              {rulesChanged && (
+                <span className="text-yellow-200"> (alteradas)</span>
+              )}
+              {` · fecha ${formData.deadlineAt.toLocaleDateString('pt-BR')}`}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleClose}
+                className="btn-ghost flex-1 rounded-xl border border-white/10 text-gray-200 hover:bg-white/10 sm:flex-none"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="btn-primary flex-[2] rounded-xl px-6 py-3 sm:flex-none"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Salvando...
+                  </>
+                ) : (
+                  <>
+                    <Check className="h-4 w-4" />
+                    {submitButtonText}
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </form>
       </div>
     </div>
+  )
+}
+
+// ============================================================================
+// SUB-COMPONENTS
+// ============================================================================
+
+function FormSection({
+  step,
+  title,
+  hint,
+  children,
+}: {
+  step: number
+  title: string
+  hint?: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+          <span className="bg-primary-500/15 text-primary-200 grid h-6 w-6 place-items-center rounded-lg text-xs font-black">
+            {step}
+          </span>
+          {title}
+        </h3>
+        {hint && <span className="text-[11px] text-gray-500">{hint}</span>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function PrivacyOption({
+  active,
+  icon: Icon,
+  title,
+  description,
+  onSelect,
+}: {
+  active: boolean
+  icon: React.ComponentType<{ className?: string }>
+  title: string
+  description: string
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      onClick={onSelect}
+      className={cn(
+        'flex items-start gap-3 rounded-2xl border p-4 text-left transition-all',
+        active
+          ? 'border-primary-400/50 bg-primary-500/10 ring-primary-400/30 ring-1'
+          : 'border-white/10 bg-black/20 hover:border-white/20'
+      )}
+    >
+      <span
+        className={cn(
+          'grid h-9 w-9 shrink-0 place-items-center rounded-xl',
+          active ? 'bg-primary-500 text-white' : 'bg-white/10 text-gray-300'
+        )}
+      >
+        <Icon className="h-4 w-4" />
+      </span>
+      <span>
+        <span className="block text-sm font-semibold text-white">{title}</span>
+        <span className="mt-0.5 block text-xs text-gray-400">
+          {description}
+        </span>
+      </span>
+    </button>
   )
 }
