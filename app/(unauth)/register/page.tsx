@@ -1,44 +1,33 @@
 'use client'
 
-import { ErrorAlert } from '@/components/auth/ErrorAlert'
-import { FormInput } from '@/components/auth/FormInput'
-import { LoadingButton } from '@/components/auth/LoadingButton'
+import { AuthAlert } from '@/components/auth/AuthAlert'
+import { AuthField } from '@/components/auth/AuthField'
+import AuthShell from '@/components/auth/AuthShell'
+import PasswordStrength from '@/components/auth/PasswordStrength'
 import { useRegister } from '@/lib/hooks/useRegister'
 import { RegisterFormData, registerSchema } from '@/lib/validations/auth.schema'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Check, Loader2, Lock, Mail, ShieldCheck, User } from 'lucide-react'
 import Link from 'next/link'
+import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 
-// ============================================================================
-// COMPONENTS
-// ============================================================================
-
-function RegisterHeader() {
-  return (
-    <div className="mb-8 text-center">
-      <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-primary-500 to-primary-700 shadow-lg">
-        <span className="text-3xl">⚽</span>
-      </div>
-      <h1 className="mb-2 text-3xl font-bold text-gray-900">Junte-se à Liga</h1>
-      <p className="text-gray-600">Crie sua conta e comece a fazer previsões</p>
-    </div>
-  )
-}
+const BENEFITS = [
+  'Compita entre amigos',
+  'Defina as prendas para o perdedor',
+  'Edite seus palpites até o prazo do grupo',
+]
 
 function BenefitsList() {
-  const benefits = [
-    'Compita entre amigos',
-    'Defina suas prendas para o perdedor',
-    'Edite suas previsões a qualquer momento',
-  ]
-
   return (
-    <div className="card mt-8 p-6">
-      <h3 className="mb-3 font-semibold text-gray-900">Entre e aproveite:</h3>
-      <ul className="space-y-2 text-sm text-gray-600">
-        {benefits.map((benefit, index) => (
-          <li key={index} className="flex items-center">
-            <span className="mr-2 text-primary-500">✓</span>
+    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+      <p className="text-primary-300 mb-2 text-[11px] font-semibold tracking-[0.18em] uppercase">
+        Entre e aproveite
+      </p>
+      <ul className="space-y-1.5 text-sm text-gray-300">
+        {BENEFITS.map((benefit) => (
+          <li key={benefit} className="flex items-center gap-2">
+            <Check className="text-primary-300 h-4 w-4 shrink-0" />
             {benefit}
           </li>
         ))}
@@ -47,109 +36,155 @@ function BenefitsList() {
   )
 }
 
-// ============================================================================
-// MAIN COMPONENT
-// ============================================================================
-
 export default function RegisterPage() {
   const { register: registerUser, isLoading, error, clearError } = useRegister()
 
   const {
     register,
     handleSubmit,
-    formState: { errors, touchedFields },
+    watch,
+    setFocus,
+    trigger,
+    formState: { errors, touchedFields, dirtyFields },
   } = useForm<RegisterFormData>({
     resolver: zodResolver(registerSchema),
     mode: 'onTouched',
   })
 
+  const password = watch('password') ?? ''
+  const confirmPassword = watch('confirmPassword') ?? ''
+
+  useEffect(() => {
+    setFocus('name')
+  }, [setFocus])
+
+  // Re-check the confirmation live once the user started typing it.
+  useEffect(() => {
+    if (dirtyFields.confirmPassword) trigger('confirmPassword')
+  }, [password, confirmPassword, dirtyFields.confirmPassword, trigger])
+
   const onSubmit = async (data: RegisterFormData) => {
-    const { ...registerData } = data
-    await registerUser(registerData)
+    await registerUser(data)
   }
 
+  const isValid = (field: keyof RegisterFormData) =>
+    !!touchedFields[field] && !errors[field]
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-primary-50 via-white to-gray-50 px-4 py-12">
-      <div className="w-full max-w-md">
-        <RegisterHeader />
-
-        <div className="card animate-slide-in-up p-8">
-          <form
-            onSubmit={handleSubmit(onSubmit)}
-            className="space-y-5"
-            noValidate
+    <AuthShell
+      eyebrow="Criar conta"
+      title="Junte-se à liga"
+      subtitle="Crie sua conta e comece a palpitar o Brasileirão."
+      aside={<BenefitsList />}
+      footer={
+        <>
+          Já tem uma conta?{' '}
+          <Link
+            href="/login"
+            className="text-primary-200 hover:text-primary-100 font-semibold transition-colors"
           >
-            {error && <ErrorAlert message={error} onDismiss={clearError} />}
+            Entrar
+          </Link>
+        </>
+      }
+    >
+      <form
+        onSubmit={handleSubmit(onSubmit, (formErrors) => {
+          const first = (
+            ['name', 'email', 'password', 'confirmPassword'] as const
+          ).find((field) => formErrors[field])
+          if (first) setFocus(first)
+        })}
+        className="space-y-5"
+        noValidate
+      >
+        {error && <AuthAlert message={error} onDismiss={clearError} />}
 
-            <FormInput
-              id="name"
-              type="text"
-              label="Nome completo"
-              placeholder="João Silva"
-              error={errors.name?.message}
-              success={touchedFields.name && !errors.name}
-              {...register('name')}
-            />
+        <AuthField
+          id="name"
+          type="text"
+          label="Nome completo"
+          icon={User}
+          placeholder="João Silva"
+          autoComplete="name"
+          maxLength={50}
+          error={errors.name?.message}
+          success={isValid('name')}
+          helperText="Exibido nos rankings dos seus grupos."
+          disabled={isLoading}
+          {...register('name')}
+        />
 
-            <FormInput
-              id="email"
-              type="email"
-              label="Email"
-              placeholder="seu@email.com"
-              autoComplete="email"
-              error={errors.email?.message}
-              success={touchedFields.email && !errors.email}
-              {...register('email')}
-            />
+        <AuthField
+          id="email"
+          type="email"
+          label="E-mail"
+          icon={Mail}
+          placeholder="seu@email.com"
+          autoComplete="email"
+          inputMode="email"
+          error={errors.email?.message}
+          success={isValid('email')}
+          disabled={isLoading}
+          {...register('email')}
+        />
 
-            <FormInput
-              id="password"
-              type="password"
-              label="Senha"
-              placeholder="Crie uma senha segura"
-              autoComplete="new-password"
-              error={errors.password?.message}
-              success={touchedFields.password && !errors.password}
-              helperText="Deve conter maiúscula, minúscula e número"
-              {...register('password')}
-            />
-
-            <FormInput
-              id="confirmPassword"
-              type="password"
-              label="Confirmar senha"
-              placeholder="Digite a senha novamente"
-              autoComplete="new-password"
-              error={errors.confirmPassword?.message}
-              success={touchedFields.confirmPassword && !errors.confirmPassword}
-              {...register('confirmPassword')}
-            />
-
-            <LoadingButton
-              type="submit"
-              isLoading={isLoading}
-              loadingText="Criando conta..."
-              className="mt-6 w-full py-3 text-base"
-            >
-              Criar conta
-            </LoadingButton>
-          </form>
-
-          <div className="mt-6 text-center">
-            <p className="text-gray-600">
-              Já tem uma conta?{' '}
-              <Link
-                href="/login"
-                className="font-semibold text-primary-600 transition-colors hover:text-primary-700"
-              >
-                Faça login aqui
-              </Link>
-            </p>
-          </div>
+        <div className="space-y-2">
+          <AuthField
+            id="password"
+            type="password"
+            label="Senha"
+            icon={Lock}
+            placeholder="Crie uma senha segura"
+            autoComplete="new-password"
+            revealable
+            maxLength={100}
+            error={errors.password?.message}
+            success={isValid('password')}
+            disabled={isLoading}
+            {...register('password')}
+          />
+          <PasswordStrength value={password} />
         </div>
 
-        <BenefitsList />
-      </div>
-    </div>
+        <AuthField
+          id="confirmPassword"
+          type="password"
+          label="Confirmar senha"
+          icon={ShieldCheck}
+          placeholder="Digite a senha novamente"
+          autoComplete="new-password"
+          revealable
+          maxLength={100}
+          error={errors.confirmPassword?.message}
+          success={
+            !!confirmPassword &&
+            confirmPassword === password &&
+            !errors.confirmPassword
+          }
+          disabled={isLoading}
+          {...register('confirmPassword')}
+        />
+
+        <button
+          type="submit"
+          disabled={isLoading}
+          className="btn-primary w-full rounded-xl py-3 text-base"
+        >
+          {isLoading ? (
+            <>
+              <Loader2 className="h-5 w-5 animate-spin" />
+              Criando conta...
+            </>
+          ) : (
+            'Criar conta'
+          )}
+        </button>
+
+        <div className="lg:hidden">
+          <BenefitsList />
+        </div>
+      </form>
+    </AuthShell>
   )
 }
