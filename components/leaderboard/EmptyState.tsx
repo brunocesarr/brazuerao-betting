@@ -1,4 +1,5 @@
 import { useLeaderboard } from '@/lib/contexts/LeaderboardContext'
+import { Archive, BarChart3, ListOrdered } from 'lucide-react'
 import Link from 'next/link'
 
 export const EmptyState = ({
@@ -7,37 +8,32 @@ export const EmptyState = ({
   pastSeason?: boolean
 }) => {
   const { username } = useLeaderboard()
-
-  if (pastSeason) {
-    return (
-      <div className="flex flex-col items-center justify-center px-4 py-12 text-center lg:py-16">
-        <div className="mb-4 text-6xl">🗄️</div>
-        <h3 className="mb-2 text-lg font-semibold text-white lg:text-xl">
-          Nenhuma classificação nesta temporada
-        </h3>
-        <p className="max-w-md text-sm text-gray-400 lg:text-base">
-          Não há previsões registradas para este grupo nesta temporada.
-        </p>
-      </div>
-    )
-  }
+  const Icon = pastSeason ? Archive : BarChart3
 
   return (
-    <div className="flex flex-col items-center justify-center px-4 py-12 text-center lg:py-16">
-      <div className="mb-4 text-6xl">📊</div>
-      <h3 className="mb-2 text-lg font-semibold text-white lg:text-xl">
-        Nenhuma classificação disponível
+    <div className="border-primary-500/20 from-primary-700/20 flex flex-col items-center justify-center rounded-3xl border border-dashed bg-gradient-to-b to-transparent px-6 py-12 text-center lg:py-16">
+      <span className="bg-primary-500/15 text-primary-300 mb-4 grid h-16 w-16 place-items-center rounded-2xl">
+        <Icon className="h-8 w-8" />
+      </span>
+      <h3 className="text-lg font-bold text-white lg:text-xl">
+        {pastSeason
+          ? 'Nenhuma classificação nesta temporada'
+          : 'Nenhuma classificação disponível'}
       </h3>
-      <p className="max-w-md text-sm text-gray-400 lg:text-base">
-        As previsões ainda não foram registradas ou o grupo está vazio.
+      <p className="mt-2 max-w-md text-sm text-gray-400">
+        {pastSeason
+          ? 'Não há previsões registradas para este grupo nesta temporada.'
+          : 'As previsões ainda não foram registradas ou o grupo está vazio. Seja o primeiro a apostar!'}
       </p>
-      <p className="mt-2 text-sm text-white">Seja o primeiro a apostar</p>
-      <Link
-        href={username ? '/betting' : '/login'}
-        className="mt-6 inline-block rounded-lg bg-gradient-to-r from-green-600 to-green-700 px-8 py-3 font-semibold text-white transition-all duration-300 hover:shadow-lg"
-      >
-        Fazer Aposta
-      </Link>
+      {!pastSeason && (
+        <Link
+          href={username ? '/betting' : '/login'}
+          className="btn-primary mt-6 rounded-xl px-8 py-3"
+        >
+          <ListOrdered className="h-4 w-4" />
+          Fazer aposta
+        </Link>
+      )}
     </div>
   )
 }
