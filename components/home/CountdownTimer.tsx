@@ -60,8 +60,8 @@ export default function CountdownTimer({
   const isLastDay = remaining > 0 && remaining < DAY
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-black/20 p-5 shadow-2xl backdrop-blur-sm">
-      <p className="mb-4 text-center text-xs font-semibold tracking-[0.2em] text-primary-100 uppercase">
+    <div className="rounded-2xl border border-white/10 bg-black/20 p-4 shadow-2xl backdrop-blur-sm sm:p-5">
+      <p className="mb-3 text-center text-[11px] font-semibold tracking-[0.18em] text-primary-100 uppercase sm:mb-4 sm:text-xs sm:tracking-[0.2em]">
         {label}
       </p>
 
@@ -70,19 +70,19 @@ export default function CountdownTimer({
         aria-label={`${label}: ${parts
           .map((part) => `${part.value} ${part.label}`)
           .join(', ')}`}
-        className="grid grid-cols-4 gap-2 sm:gap-3"
+        className="grid grid-cols-4 gap-1.5 sm:gap-3"
       >
         {parts.map((part) => (
           <div
             key={part.label}
-            className={`rounded-xl px-2 py-3 text-center ${
+            className={`min-w-0 rounded-xl px-1 py-2.5 text-center sm:px-2 sm:py-3 ${
               isLastDay ? 'bg-yellow-400/15' : 'bg-white/10'
             }`}
           >
-            <div className="text-3xl font-extrabold text-white tabular-nums sm:text-4xl">
+            <div className="text-2xl font-extrabold text-white tabular-nums min-[360px]:text-3xl sm:text-4xl">
               {String(part.value).padStart(2, '0')}
             </div>
-            <div className="mt-1 text-[11px] tracking-wide text-primary-100 uppercase">
+            <div className="mt-1 text-[10px] tracking-wide text-primary-100 uppercase sm:text-[11px]">
               {part.label}
             </div>
           </div>

@@ -207,7 +207,7 @@ export default function RuleFormDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="rule-dialog-title"
-        className="animate-slide-in-up border-primary-500/20 flex max-h-[95vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border bg-[#141414] shadow-2xl sm:rounded-3xl"
+        className="animate-slide-in-up border-primary-500/20 flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border bg-[#141414] shadow-2xl sm:rounded-3xl"
       >
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4 sm:px-6">
           <h2 id="rule-dialog-title" className="text-lg font-black text-white">
@@ -392,7 +392,7 @@ export default function RuleFormDialog({
                         onChange={(e) =>
                           updateRange(index, 'rangeStart', e.target.value)
                         }
-                        className={fieldClass(false)}
+                        className={cn(fieldClass(false), 'min-w-0 flex-1')}
                       />
                       <span className="text-sm text-gray-500">até</span>
                       <input
@@ -404,7 +404,7 @@ export default function RuleFormDialog({
                         onChange={(e) =>
                           updateRange(index, 'rangeEnd', e.target.value)
                         }
-                        className={fieldClass(false)}
+                        className={cn(fieldClass(false), 'min-w-0 flex-1')}
                       />
                       <button
                         type="button"
@@ -489,7 +489,7 @@ export default function RuleFormDialog({
             </div>
           </div>
 
-          <div className="flex gap-2 border-t border-white/10 bg-[#101718]/95 px-5 py-4 sm:justify-end sm:px-6">
+          <div className="flex gap-2 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4 sm:justify-end sm:px-6">
             <button
               type="button"
               onClick={onClose}

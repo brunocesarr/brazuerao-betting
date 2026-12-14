@@ -1,7 +1,14 @@
 import { getActiveSeasonYear } from '@/lib/season'
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import { Providers } from './providers'
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#082123',
+}
 
 // Pages are prerendered; re-resolve the active season (title) hourly so a
 // rollover shows up without a redeploy.

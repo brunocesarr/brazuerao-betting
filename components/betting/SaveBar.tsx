@@ -38,11 +38,7 @@ export default function SaveBar({
 }: SaveBarProps) {
   const status = (() => {
     if (isExpired) {
-      return {
-        icon: Lock,
-        text: 'Apostas encerradas',
-        tone: 'text-gray-300',
-      }
+      return { icon: Lock, text: 'Apostas encerradas', tone: 'text-gray-300' }
     }
     if (hasChanges && hasSavedBet && changedCount > 0) {
       return {
@@ -65,18 +61,15 @@ export default function SaveBar({
         tone: 'text-yellow-200',
       }
     }
-    return {
-      icon: Check,
-      text: 'Aposta salva',
-      tone: 'text-primary-200',
-    }
+    return { icon: Check, text: 'Aposta salva', tone: 'text-primary-200' }
   })()
 
   const StatusIcon = status.icon
 
   return (
-    <div className="sticky bottom-3 z-30 sm:bottom-4">
-      <div className="border-primary-500/30 flex flex-col gap-3 rounded-2xl border bg-[#101718]/90 p-3 shadow-[0_-8px_40px_rgba(0,0,0,0.5)] backdrop-blur-md sm:flex-row sm:items-center sm:justify-between sm:p-4">
+    // Safe area: não fica colado no indicador de início do iPhone.
+    <div className="sticky bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-30 sm:bottom-[calc(1rem+env(safe-area-inset-bottom))]">
+      <div className="border-primary-500/30 flex flex-col gap-3 rounded-2xl border bg-[#101718]/95 p-3 shadow-[0_-8px_40px_rgba(0,0,0,0.5)] backdrop-blur-md sm:flex-row sm:items-center sm:justify-between sm:p-4">
         <div className="min-w-0 px-1" aria-live="polite">
           <p
             className={cn(
@@ -85,7 +78,7 @@ export default function SaveBar({
             )}
           >
             <StatusIcon className="h-4 w-4 shrink-0" />
-            {status.text}
+            <span className="min-w-0 truncate">{status.text}</span>
           </p>
           <p className="mt-0.5 truncate text-xs text-gray-400">
             {targetLabel} · {deadlineMessage}
@@ -98,7 +91,7 @@ export default function SaveBar({
               type="button"
               onClick={onReset}
               disabled={isSaving}
-              className="btn-ghost flex-1 rounded-xl border border-white/10 text-gray-200 hover:bg-white/10 sm:flex-none"
+              className="btn-ghost min-h-11 flex-1 rounded-xl border border-white/10 text-gray-200 hover:bg-white/10 sm:flex-none"
             >
               <RotateCcw className="h-4 w-4" />
               Desfazer
@@ -108,7 +101,7 @@ export default function SaveBar({
             type="button"
             onClick={onSave}
             disabled={!hasChanges || isSaving || isExpired}
-            className="btn-primary flex-[2] rounded-xl px-6 py-3 sm:flex-none sm:px-8"
+            className="btn-primary min-h-11 flex-[2] rounded-xl px-4 py-2.5 whitespace-nowrap sm:flex-none sm:px-8"
           >
             {isSaving ? (
               <>

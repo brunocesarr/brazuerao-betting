@@ -26,6 +26,9 @@ interface SortableTableRowProps {
   delta?: number | null
 }
 
+const MOVE_BUTTON =
+  'hover:bg-primary-600 hover:border-primary-500 grid h-9 w-8 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-8 sm:w-8'
+
 function SortableTableRow({
   pred,
   index,
@@ -52,12 +55,41 @@ function SortableTableRow({
     zIndex: isDragging ? 20 : undefined,
   }
 
+  /**
+   * Mobile: o badge vai para a 2ª linha (embaixo do nome), liberando largura
+   * para o nome do time. Desktop: mantém a posição original na linha.
+   */
+  const deltaBadge = (extra: string) =>
+    delta !== null && delta !== 0 ? (
+      <span
+        className={cn(
+          'inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-bold tabular-nums',
+          delta > 0
+            ? 'bg-primary-400/15 text-primary-200'
+            : 'bg-red-500/15 text-red-300',
+          extra
+        )}
+        title={
+          delta > 0
+            ? `Subiu ${delta} posição(ões) desde a última aposta salva`
+            : `Desceu ${Math.abs(delta)} posição(ões) desde a última aposta salva`
+        }
+      >
+        {delta > 0 ? (
+          <ArrowUp className="h-3 w-3" />
+        ) : (
+          <ArrowDown className="h-3 w-3" />
+        )}
+        {Math.abs(delta)}
+      </span>
+    ) : null
+
   return (
     <li
       ref={setNodeRef}
       style={style}
       className={cn(
-        'relative flex items-center gap-2 rounded-xl border py-2 pr-2 pl-2.5 transition-[background-color,border-color,box-shadow] duration-200 sm:gap-3 sm:pr-3 sm:pl-3',
+        'relative flex items-center gap-1.5 rounded-xl border py-2 pr-1.5 pl-2 transition-[background-color,border-color,box-shadow] duration-200 sm:gap-3 sm:pr-3 sm:pl-3',
         zone.row,
         !disabled && 'hover:border-primary-400/40',
         isDragging &&
@@ -73,7 +105,7 @@ function SortableTableRow({
       {/* Drag handle (only the handle drags, so the page still scrolls on touch) */}
       {disabled ? (
         <span
-          className="grid h-10 w-7 shrink-0 place-items-center text-gray-600"
+          className="grid h-10 w-6 shrink-0 place-items-center text-gray-600 sm:w-7"
           aria-hidden
         >
           <Lock className="h-4 w-4" />
@@ -86,7 +118,7 @@ function SortableTableRow({
           {...listeners}
           aria-label={`Arrastar ${pred.teamName}, posição ${pred.position}`}
           title="Arraste para reordenar"
-          className="hover:text-primary-300 grid h-10 w-7 shrink-0 cursor-grab touch-none place-items-center rounded-lg text-gray-500 transition-colors hover:bg-white/5 active:cursor-grabbing sm:w-8"
+          className="hover:text-primary-300 grid h-10 w-6 shrink-0 cursor-grab touch-none place-items-center rounded-lg text-gray-500 transition-colors hover:bg-white/5 active:cursor-grabbing sm:w-8"
         >
           <GripVertical className="h-5 w-5" />
         </button>
@@ -95,7 +127,7 @@ function SortableTableRow({
       {/* Position */}
       <span
         className={cn(
-          'grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-black tabular-nums sm:h-10 sm:w-10 sm:text-base',
+          'grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-black tabular-nums sm:h-10 sm:w-10 sm:text-base',
           zone.badge
         )}
       >
@@ -111,31 +143,11 @@ function SortableTableRow({
         <p className="hidden text-[11px] font-medium tracking-wider text-gray-500 uppercase sm:block">
           {zone.label}
         </p>
+        {deltaBadge('mt-0.5 sm:hidden')}
       </div>
 
-      {/* Movement vs saved bet */}
-      {delta !== null && delta !== 0 && (
-        <span
-          className={cn(
-            'inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-bold tabular-nums',
-            delta > 0
-              ? 'bg-primary-400/15 text-primary-200'
-              : 'bg-red-500/15 text-red-300'
-          )}
-          title={
-            delta > 0
-              ? `Subiu ${delta} posição(ões) desde a última aposta salva`
-              : `Desceu ${Math.abs(delta)} posição(ões) desde a última aposta salva`
-          }
-        >
-          {delta > 0 ? (
-            <ArrowUp className="h-3 w-3" />
-          ) : (
-            <ArrowDown className="h-3 w-3" />
-          )}
-          {Math.abs(delta)}
-        </span>
-      )}
+      {/* Movement vs saved bet (desktop) */}
+      {deltaBadge('hidden sm:inline-flex')}
 
       {/* Move buttons (alternative to dragging) */}
       {!disabled && (
@@ -145,7 +157,7 @@ function SortableTableRow({
             onClick={() => moveTeam(index, 'up')}
             disabled={index === 0}
             aria-label={`Mover ${pred.teamName} para cima`}
-            className="hover:bg-primary-600 hover:border-primary-500 grid h-9 w-9 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-8 sm:w-8"
+            className={MOVE_BUTTON}
           >
             <ChevronUp className="h-4 w-4" />
           </button>
@@ -154,7 +166,7 @@ function SortableTableRow({
             onClick={() => moveTeam(index, 'down')}
             disabled={index === total - 1}
             aria-label={`Mover ${pred.teamName} para baixo`}
-            className="hover:bg-primary-600 hover:border-primary-500 grid h-9 w-9 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-8 sm:w-8"
+            className={MOVE_BUTTON}
           >
             <ChevronDown className="h-4 w-4" />
           </button>

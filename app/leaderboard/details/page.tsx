@@ -120,7 +120,7 @@ function LeaderboardDetailsContent() {
 
   return (
     <div className="min-h-screen bg-[#1a1a1a]">
-      <div className="container mx-auto max-w-5xl px-4 py-8">
+      <div className="container mx-auto max-w-5xl px-3 py-6 sm:px-4 sm:py-8">
         <PageHeader />
 
         <TotalScoreCard

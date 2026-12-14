@@ -125,7 +125,7 @@ export default function DatePickerButton({
         </button>
       </DialogTrigger>
 
-      <DialogContent className="border-primary-500/20 max-h-[95vh] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto rounded-3xl bg-[#141414] p-4 text-white shadow-2xl sm:p-5 [&>button:last-child]:text-gray-300 [&>button:last-child]:hover:text-white">
+      <DialogContent className="border-primary-500/20 max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-sm overflow-y-auto rounded-3xl bg-[#141414] p-3 text-white shadow-2xl sm:p-5 [&>button:last-child]:text-gray-300 [&>button:last-child]:hover:text-white">
         <DialogHeader className="text-left">
           <DialogTitle className="text-lg font-black text-white">
             {placeholder}

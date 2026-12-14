@@ -331,6 +331,26 @@ export default function Navbar() {
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [isUserMenuOpen])
 
+  // Trava o scroll do body com o menu mobile aberto
+  useEffect(() => {
+    if (!isMobileMenuOpen) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [isMobileMenuOpen])
+
+  // Fecha o menu mobile ao girar/redimensionar para desktop
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)')
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) closeMenus()
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [closeMenus])
+
   // ==========================================================================
   // HANDLERS
   // ==========================================================================
@@ -558,7 +578,7 @@ export default function Navbar() {
               aria-expanded={isMobileMenuOpen}
               aria-controls={isMobileMenuOpen ? mobileMenuId : undefined}
               aria-label={isMobileMenuOpen ? 'Fechar menu' : 'Abrir menu'}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-white transition-colors hover:bg-white/10 lg:hidden"
+              className="-mr-1.5 inline-flex h-11 w-11 items-center justify-center rounded-lg text-white transition-colors hover:bg-white/10 lg:hidden"
             >
               {isMobileMenuOpen ? (
                 <X className="h-6 w-6" aria-hidden />
@@ -575,7 +595,7 @@ export default function Navbar() {
             id={mobileMenuId}
             className="border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-200 lg:hidden"
           >
-            <div className="mx-auto max-h-[calc(100dvh-5rem)] max-w-7xl space-y-4 overflow-y-auto px-4 py-4 sm:px-6">
+            <div className="mx-auto max-h-[calc(100dvh-4.25rem)] max-w-7xl space-y-4 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">
               {badge && <MobileSeasonCard badge={badge} year={year} />}
 
               {showBetCta && badge && (

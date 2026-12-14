@@ -20,7 +20,7 @@ const STATUS_LABEL: Record<SeasonSummaryAPIResponse['status'], string> = {
 }
 
 const selectClass =
-  'focus-visible:ring-primary-400 h-11 w-full appearance-none rounded-xl border border-white/15 bg-white/5 pr-10 pl-4 text-sm text-white transition-colors hover:border-white/25 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 [&>option]:bg-[#141414]'
+  'focus-visible:ring-primary-400 h-11 w-full appearance-none rounded-xl border border-white/15 bg-white/5 pr-10 pl-4 text-base text-white sm:text-sm transition-colors hover:border-white/25 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 [&>option]:bg-[#141414]'
 
 const labelClass =
   'mb-2 flex items-center gap-2 text-xs font-semibold tracking-wider text-gray-400 uppercase'
