@@ -30,7 +30,16 @@ export function BetGroupSelectSimple({
       <label className="mb-4 block text-md font-bold text-gray-400">
         Selecione um grupo
       </label>
-      <Select value={value} onValueChange={onValueChange} disabled={disabled}>
+      {/*
+        Always controlled: '' means "nothing selected" (shows the placeholder).
+        Passing undefined and later a string made the Select switch from
+        uncontrolled to controlled, which React warns about.
+      */}
+      <Select
+        value={value ?? ''}
+        onValueChange={onValueChange}
+        disabled={disabled}
+      >
         <SelectTrigger className="w-full h-10 px-4 bg-white text-center hover:cursor-pointer">
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>

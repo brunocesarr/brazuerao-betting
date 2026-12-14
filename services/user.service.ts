@@ -11,6 +11,41 @@ import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
 
 const API_SOURCE = 'Brazuerao API'
 
+/** Result of finalizing a group's season ("finalizar o bolão"). */
+export type FinalizeGroupSeasonResponse =
+  | {
+      ok: true
+      year: number
+      participants: number
+      closedAt: string
+      deadlineAt: string
+      partialTable: boolean
+    }
+  | {
+      ok: false
+      /** SEASON_NOT_STARTED | ALREADY_FINALIZED | NO_TABLE | TABLE_INCOMPLETE */
+      code?: string
+      error: string
+      missingMatches?: number
+    }
+
+/**
+ * The user's groups used to be read from one cache key and written to
+ * another (GET_USER_INFO): the cache never hit and the groups ended up in an
+ * unrelated key. Groups are per user (the key was not) and change through
+ * other people's actions (approvals, promotions, closed bets, finalized
+ * seasons), so they are no longer cached. Stale entries are removed once.
+ */
+let legacyGroupCacheCleared = false
+const clearLegacyGroupCache = () => {
+  if (legacyGroupCacheCleared) return
+  legacyGroupCacheCleared = true
+  localStorageService.deleteItem(
+    LocalStorageKeysCache.GET_BET_GROUPS_BY_USER_ID
+  )
+  localStorageService.deleteItem(LocalStorageKeysCache.GET_USER_INFO)
+}
+
 /**
  * Fetches current user info from the Brazuerão API
  */
@@ -34,20 +69,19 @@ async function updateUserInfo(name: string) {
 }
 
 /**
- * Fetches user's current groups from the Brazuerão API
+ * Fetches user's current groups from the Brazuerão API (always fresh)
  */
 async function getBetGroupsByUserId() {
-  const cacheBetGroups = localStorageService.getItem<UserBetGroup[]>(
-    LocalStorageKeysCache.GET_BET_GROUPS_BY_USER_ID
-  )
-  if (cacheBetGroups && cacheBetGroups.length > 0) return cacheBetGroups
+  clearLegacyGroupCache()
 
   return withAPIErrorHandling(async () => {
     const { data } = await appBrazuerao.get('/user/groups')
-    localStorageService.setItem<UserBetGroup[]>(
-      LocalStorageKeysCache.GET_USER_INFO,
-      data.groups as UserBetGroup[]
-    )
+
+    // The client does not throw on 4xx/5xx: an error body has no `groups`.
+    if (!Array.isArray(data?.groups)) {
+      throw new Error(data?.error ?? 'Falha ao obter os grupos do usuário.')
+    }
+
     return data.groups as UserBetGroup[]
   }, `${API_SOURCE}/user/groups`)
 }
@@ -77,7 +111,7 @@ async function createNewBetGroup(
 }
 
 /**
- * Create new group from the Brazuerão API
+ * Delete (owner) or leave (anyone else) a group from the Brazuerão API
  */
 async function deleteBetGroup(groupId: string) {
   return withAPIErrorHandling(async () => {
@@ -96,7 +130,7 @@ async function joinBetGroup(groupId: string) {
 }
 
 /**
- * Join group from the Brazuerão API
+ * Update group info from the Brazuerão API
  */
 async function updateBetGroup(
   groupId: string,
@@ -119,11 +153,86 @@ async function updateBetGroup(
 }
 
 /**
+ * Close the group's bets for the active season now (group admins)
+ */
+async function closeGroupBets(groupId: string) {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.post(
+      `/user/groups/${groupId}/close-bets`
+    )
+    return data as UserBetGroup
+  }, `${API_SOURCE}/user/groups/${groupId}/close-bets`)
+}
+
+/**
+ * Finalize the group's active season: freezes its ranking as the final
+ * ranking of the year (group admins). `force` finalizes even with an
+ * incomplete league table.
+ */
+async function finalizeGroupSeason(
+  groupId: string,
+  force = false
+): Promise<FinalizeGroupSeasonResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.post(
+      `/user/groups/${groupId}/finalize`,
+      { force }
+    )
+
+    // The client does not throw on 4xx/5xx: read the outcome from the body.
+    if (data?.finalized) {
+      return {
+        ok: true as const,
+        year: data.year,
+        participants: data.participants,
+        closedAt: data.closedAt,
+        deadlineAt: data.deadlineAt,
+        partialTable: !!data.partialTable,
+      }
+    }
+    return {
+      ok: false as const,
+      code: data?.code,
+      error: data?.error ?? 'Falha ao finalizar o bolão do grupo.',
+      missingMatches: data?.missingMatches,
+    }
+  }, `${API_SOURCE}/user/groups/${groupId}/finalize`)
+}
+
+/**
+ * Promote a member to admin or demote an admin (group owner only)
+ */
+async function setGroupAdmin(
+  groupId: string,
+  userId: string,
+  isAdmin: boolean
+) {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.patch(
+      `/user/groups/${groupId}/admins`,
+      {
+        userId,
+        isAdmin,
+      }
+    )
+    return data.member as CurrentRequestBetGroup
+  }, `${API_SOURCE}/user/groups/${groupId}/admins`)
+}
+
+/**
  * Fetch current requests for group from the Brazuerão API
  */
 async function getCurrentRequestByBetGroup(groupId: string) {
   return withAPIErrorHandling(async () => {
     const { data } = await appBrazuerao.get(`/user/groups/${groupId}/requests`)
+
+    // The client does not throw on 4xx/5xx: an error body has no `requests`.
+    if (!Array.isArray(data?.requests)) {
+      throw new Error(
+        data?.error ?? 'Falha ao obter dados dos participantes do grupo.'
+      )
+    }
+
     return data.requests as CurrentRequestBetGroup[]
   }, `${API_SOURCE}/user/groups/${groupId}/requests`)
 }
@@ -176,13 +285,16 @@ async function createNewUser(name: string, email: string, password: string) {
 }
 
 export {
+  closeGroupBets,
   createNewBetGroup,
   createNewUser,
   deleteBetGroup,
+  finalizeGroupSeason,
   getBetGroupsByUserId,
   getCurrentRequestByBetGroup,
   getUserInfo,
   joinBetGroup,
+  setGroupAdmin,
   updateBetGroup,
   updateUserBetGroup,
   updateUserInfo,

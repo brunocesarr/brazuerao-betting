@@ -27,12 +27,17 @@ model User {
   password      String
   photoUrl      String?
   emailVerified Boolean        @default(false)
+  // Site-wide administrator: may close/roll over seasons and publish team
+  // lists (/api/admin/*). Unrelated to group roles: ROOT inside a group
+  // grants nothing outside that group.
+  isSiteAdmin   Boolean        @default(false)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt @default(now())
 
   bets          Bet[]
   userBetGroups UserBetGroup[]
   passwordResetTokens PasswordResetToken[]
+  createdGroups BetGroup[]     @relation("GroupCreator")
 }
 
 model PasswordResetToken {
@@ -49,17 +54,27 @@ model PasswordResetToken {
   @@index([userId])
 }
 
+
+
 model Bet {
   id          String    @id @default(cuid())
   userId      String
   groupId     String?
-  predictions Json // Array of {teamId: number, position: number}
+  predictions Json // Array of team names, in predicted order
   season      Int
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt @default(now())
 
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   group       BetGroup? @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  // WARNING: in the database this index is NULLS NOT DISTINCT (migration
+  // 20261213000000_bet_default_unique), which allows a single default bet
+  // (groupId NULL) per user and season. Prisma cannot express it: any
+  // migration that recreates this index must repeat NULLS NOT DISTINCT by
+  // hand. `npm run db:check` and tests/migrations.test.ts fail if it is lost.
+  @@unique([userId, groupId, season])
+  @@index([groupId, season])
 }
 
 model ScoringRule {
@@ -86,12 +101,19 @@ model BetGroup {
   isPrivate           Boolean        @default(true)
   allowPublicViewing  Boolean        @default(false)
   deadlineAt          DateTime       @default(now())
+  // Creator (owner) of the group: the only one who can promote/demote admins
+  // and delete the group. Null for legacy groups whose creator is unknown.
+  createdById         String?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt @default(now())
 
+  createdBy     User?          @relation("GroupCreator", fields: [createdById], references: [id], onDelete: SetNull)
   userBetGroups UserBetGroup[]
   scoringRuleBetGroups ScoringRuleBetGroup[]
   bets Bet[]
+  groupSeasons GroupSeason[]
+
+  @@index([createdById])
 }
 
 model UserBetGroup {
@@ -119,4 +141,89 @@ model ScoringRuleBetGroup {
   scoringRule     ScoringRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
 
   @@unique([groupId, ruleId])
+}
+
+enum SeasonStatus {
+  UPCOMING // created, bets not open yet
+  OPEN // accepting bets
+  LOCKED // bets closed, league in progress
+  FINISHED // league over, results frozen
+
+  @@map("SeasonStatus")
+}
+
+model Season {
+  year           Int          @id
+  status         SeasonStatus @default(UPCOMING)
+  betsCloseAt    DateTime
+  finalStandings Json? // frozen table (Globo Esporte team names) written at close
+  // Teams taking part in the season, published by an admin before the league
+  // starts (until then the live source keeps showing last year's table).
+  // Array of { name, shield? } using Globo Esporte team names.
+  teams          Json?
+  closedAt       DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt @default(now())
+
+  groupSeasons   GroupSeason[]
+}
+
+// A group's participation in one season: its own deadline and a frozen copy
+// of the scoring rules in force that year. BetGroup.deadlineAt is legacy and
+// kept in sync (dual-write) until this table is verified in production.
+model GroupSeason {
+  id             String    @id @default(cuid())
+  groupId        String
+  year           Int
+  deadlineAt     DateTime
+  rulesSnapshot  Json // array of rules as scored that year
+  closedAt       DateTime?
+  // Set when a group admin finalizes the group's season by hand, before the
+  // league-wide close: the table the ranking was scored against, and who did
+  // it. The season close leaves these groups untouched unless forced.
+  // closedById is intentionally not a foreign key (history survives users).
+  finalStandings Json?
+  closedById     String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt @default(now())
+
+  group          BetGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  season         Season    @relation(fields: [year], references: [year], onDelete: Restrict)
+  results        GroupSeasonResult[]
+
+  @@unique([groupId, year])
+  @@index([year])
+}
+
+// Frozen final ranking of a group for one season, written when the season
+// closes. username is copied so history survives renames/account deletion
+// (userId is therefore intentionally not a foreign key).
+model GroupSeasonResult {
+  groupSeasonId String
+  userId        String
+  username      String
+  position      Int // shared on ties
+  sortOrder     Int // exact display order, including tie-breaks
+  totalScore    Int
+  score         Json // [{ ruleId, score, teams }]
+  predictions   Json
+  createdAt     DateTime @default(now())
+
+  groupSeason   GroupSeason @relation(fields: [groupSeasonId], references: [id], onDelete: Cascade)
+
+  @@id([groupSeasonId, userId])
+  @@index([userId])
+}
+
+// Attempt counters for lib/rate-limit.ts (fixed window). `key` is
+// "<scope>:<keyed hash of the IP or email>". Written only via raw SQL so all
+// timestamps come from the database clock (UTC). Expired rows are purged by
+// the daily cron.
+model RateLimit {
+  key         String   @id
+  count       Int
+  windowStart DateTime @default(now())
+  expiresAt   DateTime
+
+  @@index([expiresAt])
 }

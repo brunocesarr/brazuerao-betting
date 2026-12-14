@@ -1,8 +1,27 @@
 import { useLeaderboard } from '@/lib/contexts/LeaderboardContext'
 import Link from 'next/link'
 
-export const EmptyState = () => {
+export const EmptyState = ({
+  pastSeason = false,
+}: {
+  pastSeason?: boolean
+}) => {
   const { username } = useLeaderboard()
+
+  if (pastSeason) {
+    return (
+      <div className="flex flex-col items-center justify-center px-4 py-12 text-center lg:py-16">
+        <div className="mb-4 text-6xl">🗄️</div>
+        <h3 className="mb-2 text-lg font-semibold text-white lg:text-xl">
+          Nenhuma classificação nesta temporada
+        </h3>
+        <p className="max-w-md text-sm text-gray-400 lg:text-base">
+          Não há previsões registradas para este grupo nesta temporada.
+        </p>
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col items-center justify-center px-4 py-12 text-center lg:py-16">
       <div className="mb-4 text-6xl">📊</div>

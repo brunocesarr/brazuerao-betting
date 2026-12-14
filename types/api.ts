@@ -21,6 +21,46 @@ export interface SeasonAPIResponse {
 }
 
 /**
+ * Active betting season from the Brazuerao API
+ */
+export interface ActiveSeasonAPIResponse {
+  year: number
+  status: 'UPCOMING' | 'OPEN' | 'LOCKED' | 'FINISHED'
+  betsCloseAt: string
+}
+
+/**
+ * Season row from the seasons list endpoint
+ */
+export interface SeasonSummaryAPIResponse {
+  year: number
+  status: ActiveSeasonAPIResponse['status']
+  betsCloseAt: string
+  closedAt: string | null
+}
+
+/**
+ * One season of a group's history
+ */
+export interface GroupHistoryEntryAPIResponse {
+  year: number
+  seasonStatus: ActiveSeasonAPIResponse['status']
+  closed: boolean
+  deadlineAt: string
+  participants: number
+  winners: { userId: string; username: string; totalScore: number }[]
+  /** Everyone tied for last place: who pays. Older APIs omit it. */
+  payers?: { userId: string; username: string; totalScore: number }[]
+  me: { position: number; totalScore: number } | null
+}
+
+export interface GroupHistoryAPIResponse {
+  groupId: string
+  name: string
+  seasons: GroupHistoryEntryAPIResponse[]
+}
+
+/**
  * Wrapper for seasons endpoint response
  */
 export interface SeasonsAPIResponse {
@@ -95,6 +135,8 @@ export interface RulesAPIResponse {
   isDefault: boolean
   isActive: boolean
   createdAt: Date
+  /** Teams scored by this rule also score in later rules (legacy seasons). */
+  cumulative?: boolean
 }
 
 /**
@@ -108,4 +150,36 @@ export interface ScoreEntryAPIResponse {
   ruleId: string
   score: number
   teams: string[]
+}
+
+/**
+ * Final table a group's season was scored against. Only present once the
+ * group's ranking is frozen (closed); open seasons get closed: false.
+ */
+export interface FinalStandingsAPIResponse {
+  year: number
+  closed: boolean
+  /** group: frozen by the group's admin; season: the league-wide table. */
+  source: 'group' | 'season' | null
+  /** The table was not final yet when the group was finalized by hand. */
+  partial: boolean
+  table: TeamPositionAPIResponse[]
+}
+
+/** A rule as a group scored it in one season (frozen snapshot). */
+export interface SeasonRuleAPIResponse {
+  id: string
+  ruleType: RuleTypeEnum
+  description: string
+  points: number
+  priority: number
+  ranges?: {
+    rangeStart: number
+    rangeEnd: number
+  }[]
+}
+
+export interface GroupSeasonRulesAPIResponse {
+  year: number
+  rules: SeasonRuleAPIResponse[]
 }

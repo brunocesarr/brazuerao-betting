@@ -2,53 +2,41 @@
 
 import Footer from '@/components/Footer'
 import Navbar from '@/components/Navbar'
-import { LoadingState } from '@/components/shared/LoadingState'
 import { ConfirmDialogProvider } from '@/lib/contexts/DialogContext'
+import { SeasonProvider } from '@/lib/contexts/SeasonContext'
 import { ToastProvider } from '@/lib/contexts/ToastContext'
 import { Analytics } from '@vercel/analytics/next'
-import { Session } from 'next-auth'
-import { getSession, SessionProvider } from 'next-auth/react'
-import { useEffect, useState } from 'react'
+import { SessionProvider } from 'next-auth/react'
 
-function ProvidersContent({ children }: { children: React.ReactNode }) {
-  const [isLoading, setIsLoading] = useState(true)
-  const [session, setSession] = useState<Session | null>(null)
-
-  useEffect(() => {
-    const fetchSession = async () => {
-      try {
-        setIsLoading(true)
-        const session = await getSession()
-        setSession(session)
-      } catch (error) {
-        console.error('Erro ao buscar a sessão:', error)
-      } finally {
-        setIsLoading(false)
-      }
-    }
-
-    fetchSession()
-  }, [])
-
-  if (isLoading) return <LoadingState message="Carregando..." />
-
-  return (
-    <ConfirmDialogProvider>
-      <ToastProvider>
-        <SessionProvider session={session}>
-          <Navbar />
-          {children}
-          <Footer />
-        </SessionProvider>
-      </ToastProvider>
-    </ConfirmDialogProvider>
-  )
-}
-
+/**
+ * SessionProvider fetches the session itself (once). No manual getSession()
+ * and no full-tree loading gate, so the app is not mounted twice.
+ *
+ * The flex column keeps the footer at the bottom on short pages; the
+ * content wrapper is the target of the navbar's "skip to content" link.
+ */
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <>
-      <ProvidersContent cz-shortcut-listen="true">{children}</ProvidersContent>
+      <ConfirmDialogProvider>
+        <ToastProvider>
+          <SessionProvider refetchOnWindowFocus={false}>
+            <SeasonProvider>
+              <div className="flex min-h-dvh flex-col">
+                <Navbar />
+                <div
+                  id="conteudo"
+                  tabIndex={-1}
+                  className="flex-1 outline-none"
+                >
+                  {children}
+                </div>
+                <Footer />
+              </div>
+            </SeasonProvider>
+          </SessionProvider>
+        </ToastProvider>
+      </ConfirmDialogProvider>
       <Analytics />
     </>
   )

@@ -1,5 +1,7 @@
 import { RuleTypeEnum } from '@/constants/constants'
+import { useLeaderboardSeason } from '@/lib/contexts/LeaderboardContext'
 import { LeaderboardRowProps } from '@/types/leaderboard.types'
+import { leaderboardDetailsHref } from '@/utils/leaderboard-details.utils'
 import { ChevronDown, ChevronUp, Edit2, Eye } from 'lucide-react'
 import Link from 'next/link'
 import { LeaderboardExpandedDetails } from './LeaderboardExpandedDetails'
@@ -31,6 +33,12 @@ export const LeaderboardTableRow = ({
   onToggle,
   getRuleByRuleId,
 }: LeaderboardRowProps) => {
+  const season = useLeaderboardSeason()
+  const detailsHref = leaderboardDetailsHref(
+    entry.userId,
+    selectedGroup,
+    season
+  )
   const position = entry.position
   const championScore = entry.score.find(
     (s) => getRuleByRuleId(s.ruleId)?.ruleType === RuleTypeEnum.champion
@@ -104,7 +112,7 @@ export const LeaderboardTableRow = ({
           {/* Actions */}
           <div className="col-span-1 flex items-center justify-end gap-1">
             <Link
-              href={`/leaderboard/details?userId=${entry.userId}&groupId=${selectedGroup}`}
+              href={detailsHref}
               className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-700 hover:text-white"
               title="Ver detalhes"
             >
@@ -181,7 +189,7 @@ export const LeaderboardTableRow = ({
         {/* Actions Row */}
         <div className="flex gap-2">
           <Link
-            href={`/leaderboard/details?userId=${entry.userId}&groupId=${selectedGroup}`}
+            href={detailsHref}
             className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-primary-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-600"
           >
             <Eye size={16} />
@@ -195,7 +203,7 @@ export const LeaderboardTableRow = ({
           >
             {isExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
           </button>
-          {isCurrentUser && (
+          {isCurrentUser && !isExpired && (
             <Link
               href={`/betting?groupId=${selectedGroup}`}
               className="flex items-center justify-center rounded-lg bg-blue-500/20 px-4 py-2 text-blue-400 transition-colors hover:bg-blue-500/30"

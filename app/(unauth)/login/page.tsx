@@ -1,6 +1,10 @@
 'use client'
 
 import { Button } from '@/components/shared/Button'
+import {
+  INVALID_CREDENTIALS,
+  TOO_MANY_ATTEMPTS,
+} from '@/constants/auth.constants'
 import { signIn } from 'next-auth/react'
 import Image from 'next/image'
 import Link from 'next/link'
@@ -27,7 +31,13 @@ export default function LoginPage() {
       })
 
       if (result?.error) {
-        setError('Email ou senha inválidos')
+        // Only the rate-limit message is shown as is; any other failure
+        // gets the same generic text.
+        setError(
+          result.error === TOO_MANY_ATTEMPTS
+            ? TOO_MANY_ATTEMPTS
+            : INVALID_CREDENTIALS
+        )
       } else {
         router.push('/user/profile')
       }

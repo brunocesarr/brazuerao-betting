@@ -1,12 +1,20 @@
 import { authOptions } from '@/lib/auth'
+import { GroupForbiddenError } from '@/lib/group-roles'
 import {
   existsUser,
   getCurrentRequestsByGroupId,
   updateUserBetGroup,
 } from '@/repositories/brazuerao.repository'
+import { InvalidRequestStatusError } from '@/repositories/request-status.repository'
 import { CurrentRequestBetGroupAPIResponse } from '@/types/api'
 import { getServerSession } from 'next-auth'
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+
+const patchBodySchema = z.object({
+  userId: z.string().min(1),
+  statusId: z.string().min(1),
+})
 
 export async function GET(
   request: NextRequest,
@@ -31,9 +39,15 @@ export async function GET(
       requests: currentRequests,
     })
   } catch (error) {
-    console.error('Erro ao buscar grupos do usuário:', error)
+    console.error('Erro ao buscar solicitações do grupo:', error)
+    if (error instanceof GroupForbiddenError) {
+      return NextResponse.json(
+        { error: 'Apenas administradores do grupo podem ver solicitações' },
+        { status: 403 }
+      )
+    }
     return NextResponse.json(
-      { error: 'Falha ao buscar grupos do usuário' },
+      { error: 'Falha ao buscar solicitações do grupo' },
       { status: 500 }
     )
   }
@@ -53,18 +67,31 @@ export async function PATCH(
       )
     }
 
+    const body = patchBodySchema.safeParse(
+      await request.json().catch(() => null)
+    )
+    if (!body.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Dados inválidos',
+          details: body.error.issues,
+        },
+        { status: 400 }
+      )
+    }
+
     const existingUser = await existsUser({ id: session.user.id })
     if (!existingUser) {
       throw new Error('Usuário não encontrado')
     }
 
     const { groupId } = await params
-    const { userId, statusId } = await request.json()
     const userGroup = await updateUserBetGroup(
       session.user.id,
-      userId,
+      body.data.userId,
       groupId,
-      statusId
+      body.data.statusId
     )
 
     return NextResponse.json({
@@ -72,6 +99,18 @@ export async function PATCH(
     })
   } catch (error) {
     console.error('Erro ao atualizar grupo de aposta do usuário:', error)
+    if (error instanceof GroupForbiddenError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 403 }
+      )
+    }
+    if (error instanceof InvalidRequestStatusError) {
+      return NextResponse.json(
+        { success: false, error: 'Status de solicitação inválido' },
+        { status: 400 }
+      )
+    }
     return NextResponse.json(
       { success: false, error: 'Falha ao atualizar grupo de aposta' },
       { status: 500 }

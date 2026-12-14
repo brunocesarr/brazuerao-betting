@@ -1,10 +1,24 @@
+import { getActiveSeasonYear } from '@/lib/season'
 import type { Metadata } from 'next'
 import './globals.css'
 import { Providers } from './providers'
 
-export const metadata: Metadata = {
-  title: `Brazuerao Apostas - ${new Date().getFullYear()}`,
-  description: 'Bet on the final standings of Brasileirão Serie A 2026',
+// Pages are prerendered; re-resolve the active season (title) hourly so a
+// rollover shows up without a redeploy.
+export const revalidate = 3600
+
+export async function generateMetadata(): Promise<Metadata> {
+  let year = new Date().getFullYear()
+  try {
+    year = await getActiveSeasonYear()
+  } catch (error) {
+    console.error('Failed to resolve active season for metadata:', error)
+  }
+
+  return {
+    title: `Brazuerao Apostas - ${year}`,
+    description: `Bet on the final standings of Brasileirão Serie A ${year}`,
+  }
 }
 
 export default function RootLayout({

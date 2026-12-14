@@ -21,9 +21,13 @@ export type {
 
 // API models - External API contracts
 export type {
+  ActiveSeasonAPIResponse,
   BetBrazueraoAPIRequest,
+  GroupHistoryAPIResponse,
+  GroupHistoryEntryAPIResponse,
   RulesAPIResponse,
   SeasonAPIResponse,
+  SeasonSummaryAPIResponse,
   SeasonsAPIResponse,
   TeamPositionAPIResponse,
   UserBetAPIResponse,

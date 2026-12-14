@@ -3,17 +3,20 @@
 import { BetGroupSelectSimple } from '@/components/betting/BetGroupSelect'
 import { EmptyState } from '@/components/leaderboard/EmptyState'
 import ExportGroupPDFDropdown from '@/components/leaderboard/ExportGroupPDFButton'
+import { GroupHistory } from '@/components/leaderboard/GroupHistory'
 import { InfoCard } from '@/components/leaderboard/InfoCard'
 import { LeaderboardTable } from '@/components/leaderboard/LeaderboardTable'
 import { PageHeader } from '@/components/leaderboard/PageHeader'
+import { PastSeasonBanner } from '@/components/leaderboard/PastSeasonBanner'
+import { SeasonSelector } from '@/components/leaderboard/SeasonSelector'
 import { SummaryCards } from '@/components/leaderboard/SummaryCards'
 import { Button } from '@/components/shared/Button'
 import { LoadingState } from '@/components/shared/LoadingState'
 import { LocalStorageKeysCache } from '@/constants/local-storage.constants'
 import { useLeaderboard } from '@/lib/contexts/LeaderboardContext'
+import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import localStorageService from '@/services/local-storage.service'
-import { RuleBet } from '@/types'
 import { RefreshCcw } from 'lucide-react'
 import { useState } from 'react'
 
@@ -23,15 +26,29 @@ export default function LeaderboardPage() {
     username,
     groups,
     rules,
+    seasonRules,
     leaderboard,
     selectedGroup,
+    seasons,
+    selectedSeason,
+    isPastSeason,
     loading,
     onChangeSelectedGroup,
+    onChangeSelectedSeason,
     getRuleByRuleId,
     fetchLeaderboard,
   } = useLeaderboard()
 
-  const { deadline, isExpired } = useBetDeadline(selectedGroup, groups)
+  const { year: activeYear } = useSeason()
+  const { deadline, isExpired: groupExpired } = useBetDeadline(
+    selectedGroup,
+    groups
+  )
+  // Past seasons are history: always read-only, whatever the group deadline says.
+  const isExpired = groupExpired || isPastSeason
+  const pastSeasonDeadline = seasons.find(
+    (s) => s.year === selectedSeason
+  )?.betsCloseAt
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
 
   const toggleRow = (userId: string) => {
@@ -44,7 +61,12 @@ export default function LeaderboardPage() {
     setExpandedRows(newExpanded)
   }
 
-  const getRules = (): RuleBet[] => {
+  const getRules = () => {
+    // Rules the group was scored with in the season being viewed.
+    if (seasonRules.length > 0) {
+      return [...seasonRules].sort((a, b) => a.priority - b.priority)
+    }
+    // Fallback (loading or unavailable): current rules, as before.
     if (!username) return rules.filter((rule) => rule.isDefault)
     const groupRules =
       leaderboard
@@ -57,18 +79,39 @@ export default function LeaderboardPage() {
 
   const forceRefreshTable = async () => {
     localStorageService.deleteItem(
-      `${LocalStorageKeysCache.GET_STANDINGS}_${new Date().getFullYear()}`
+      `${LocalStorageKeysCache.GET_STANDINGS}_${selectedSeason}`
     )
     await fetchLeaderboard()
   }
 
-  if (loading && groups.length === 0) {
+  if (loading && groups.length === 0 && seasons.length === 0) {
     return <LoadingState message="Carregando scores..." />
   }
 
   return (
     <div className="min-h-screen bg-[#1a1a1a]">
       <div className="container mx-auto max-w-7xl px-4 py-8">
+        {seasons.length > 1 && (
+          <div className="mb-6 space-y-4">
+            <SeasonSelector
+              seasons={seasons}
+              value={selectedSeason}
+              onChange={onChangeSelectedSeason}
+            />
+            {isPastSeason && (
+              <PastSeasonBanner
+                year={selectedSeason}
+                activeYear={activeYear}
+                onBackToActive={() => onChangeSelectedSeason(activeYear)}
+              />
+            )}
+          </div>
+        )}
+
+        {loading && groups.length === 0 && (
+          <LoadingState message="Carregando scores..." />
+        )}
+
         {username && myUserScore.length > 0 && (
           <>
             <PageHeader
@@ -82,7 +125,7 @@ export default function LeaderboardPage() {
           </>
         )}
 
-        {leaderboard.length > 0 || (groups && groups.length > 1) ? (
+        {groups && groups.length > 0 ? (
           <div className="space-y-4">
             {groups.length > 1 && (
               <BetGroupSelectSimple
@@ -106,26 +149,32 @@ export default function LeaderboardPage() {
                   />
 
                   <div className="flex flex-col items-end justify-end space-y-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="bg-green-600"
-                      onClick={forceRefreshTable}
-                    >
-                      <RefreshCcw className="w-4 h-4 mx-2" />
-                    </Button>
+                    {!isPastSeason && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="bg-green-600"
+                        onClick={forceRefreshTable}
+                      >
+                        <RefreshCcw className="w-4 h-4 mx-2" />
+                      </Button>
+                    )}
                   </div>
                 </div>
 
-                <LeaderboardTable
-                  leaderboard={leaderboard}
-                  expandedRows={expandedRows}
-                  selectedGroup={selectedGroup}
-                  currentUsername={username}
-                  isExpired={isExpired}
-                  onToggleRow={toggleRow}
-                  getRuleByRuleId={getRuleByRuleId}
-                />
+                {leaderboard.length === 0 ? (
+                  <EmptyState pastSeason={isPastSeason} />
+                ) : (
+                  <LeaderboardTable
+                    leaderboard={leaderboard}
+                    expandedRows={expandedRows}
+                    selectedGroup={selectedGroup}
+                    currentUsername={username}
+                    isExpired={isExpired}
+                    onToggleRow={toggleRow}
+                    getRuleByRuleId={getRuleByRuleId}
+                  />
+                )}
 
                 {username && leaderboard.length > 0 && (
                   <div className="flex flex-col items-end justify-end space-y-2">
@@ -134,7 +183,13 @@ export default function LeaderboardPage() {
                         groups.find((group) => group.groupId === selectedGroup)
                           ?.name ?? ''
                       }
-                      deadline={deadline ? new Date(deadline) : new Date()}
+                      deadline={
+                        isPastSeason && pastSeasonDeadline
+                          ? new Date(pastSeasonDeadline)
+                          : deadline
+                            ? new Date(deadline)
+                            : new Date()
+                      }
                       leaderboard={leaderboard}
                       getRuleByRuleId={getRuleByRuleId}
                       disabled={!isExpired}
@@ -149,10 +204,21 @@ export default function LeaderboardPage() {
               </>
             )}
 
-            <InfoCard rules={getRules()} />
+            {selectedGroup && (
+              <GroupHistory
+                groupId={selectedGroup}
+                selectedSeason={selectedSeason}
+                onSelectSeason={onChangeSelectedSeason}
+              />
+            )}
+
+            <InfoCard
+              rules={getRules()}
+              year={isPastSeason ? selectedSeason : undefined}
+            />
           </div>
         ) : (
-          <EmptyState />
+          !loading && <EmptyState pastSeason={isPastSeason} />
         )}
       </div>
     </div>

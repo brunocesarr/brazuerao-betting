@@ -1,8 +1,21 @@
 import { DefaultValues, RequestStatusEnum } from '@/constants/constants'
+import {
+  assertGroupManager,
+  GroupForbiddenError,
+  isGroupOwner,
+  isManagerRole,
+} from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
 import { unfollowBetGroup } from '@/repositories/user-bet-group.repository'
 import { getUserById } from '@/repositories/user.repository'
 import { CurrentRequestBetGroup, RequestStatus } from '@/types/domain'
+
+export class InvalidRequestStatusError extends Error {
+  constructor(message = 'Invalid request status') {
+    super(message)
+    this.name = 'InvalidRequestStatusError'
+  }
+}
 
 // MARK: - Request Status
 export const getAllRequestStatus = async () => {
@@ -50,10 +63,9 @@ export const getCurrentRequestsByGroupId = async (
   groupId: string
 ) => {
   try {
-    const [adminRole, userGroupRelations] = await Promise.all([
-      prisma.roleGroup.findFirstOrThrow({
-        where: { name: 'ADMIN' },
-      }),
+    await assertGroupManager(userId, groupId)
+
+    const [userGroupRelations, group] = await Promise.all([
       prisma.userBetGroup.findMany({
         where: {
           groupId: groupId,
@@ -61,17 +73,15 @@ export const getCurrentRequestsByGroupId = async (
         orderBy: {
           updatedAt: 'desc',
         },
+        include: {
+          roleGroup: { select: { name: true } },
+        },
+      }),
+      prisma.betGroup.findUnique({
+        where: { id: groupId },
+        select: { createdById: true },
       }),
     ])
-
-    if (
-      !userGroupRelations.some(
-        (relation) =>
-          relation.userId === userId && relation.roleGroupId === adminRole.id
-      )
-    ) {
-      throw new Error('Insufficient role')
-    }
 
     const [requestStatus, userInfos] = await Promise.all([
       getAllRequestStatus(),
@@ -105,6 +115,9 @@ export const getCurrentRequestsByGroupId = async (
         requestStatusId: relation.requestStatusId,
         requestStatusDescription: status,
         createdAt: relation.createdAt,
+        role: relation.roleGroup.name.toUpperCase(),
+        isCreator:
+          group?.createdById != null && group.createdById === relation.userId,
       } as CurrentRequestBetGroup
     })
   } catch (error) {
@@ -120,32 +133,53 @@ export const updateRequestStatus = async (
   statusId: string
 ) => {
   try {
-    const adminRole = await prisma.roleGroup.findFirstOrThrow({
-      where: { name: 'ADMIN' },
-    })
-    await prisma.userBetGroup.findFirstOrThrow({
-      where: {
-        userId: adminUserId,
-        groupId: groupId,
-        roleGroupId: adminRole.id,
-      },
-    })
+    await assertGroupManager(adminUserId, groupId)
+
+    if (adminUserId === userId) {
+      throw new GroupForbiddenError('Managers cannot change their own request')
+    }
+
+    const [target, group, actorIsOwner] = await Promise.all([
+      prisma.userBetGroup.findUnique({
+        where: { groupId_userId: { groupId, userId } },
+        include: { roleGroup: { select: { name: true } } },
+      }),
+      prisma.betGroup.findUnique({
+        where: { id: groupId },
+        select: { createdById: true },
+      }),
+      isGroupOwner(adminUserId, groupId),
+    ])
+
+    if (!target) {
+      throw new GroupForbiddenError('Usuário não participa deste grupo')
+    }
+    if (group?.createdById != null && group.createdById === userId) {
+      throw new GroupForbiddenError('O criador do grupo não pode ser removido')
+    }
+    // Admins manage regular members; only the owner manages other admins.
+    if (isManagerRole(target.roleGroup.name) && !actorIsOwner) {
+      throw new GroupForbiddenError(
+        'Apenas o criador do grupo pode gerenciar outros administradores'
+      )
+    }
 
     const [userInfo, requestStatus] = await Promise.all([
       getUserById(userId),
       getAllRequestStatus(),
     ])
 
-    if (
-      requestStatus.find((status: RequestStatus) => status.id === statusId)
-        ?.status === RequestStatusEnum.rejected
-    ) {
+    const targetStatus = requestStatus.find(
+      (status: RequestStatus) => status.id === statusId
+    )
+    if (!targetStatus) throw new InvalidRequestStatusError()
+
+    if (targetStatus.status === RequestStatusEnum.rejected) {
       return unfollowBetGroup(userId, groupId)
     }
+
     const updatedUserBetGroup = await prisma.userBetGroup.update({
       where: {
-        userId: userId,
-        groupId: groupId,
         groupId_userId: {
           userId: userId,
           groupId: groupId,
@@ -162,13 +196,13 @@ export const updateRequestStatus = async (
       username: userInfo?.name,
       email: userInfo?.email,
       requestStatusId: updatedUserBetGroup.requestStatusId,
-      requestStatusDescription: requestStatus.find(
-        (status: RequestStatus) => status.id === statusId
-      )?.status,
+      requestStatusDescription: targetStatus.status,
       createdAt: updatedUserBetGroup.createdAt,
+      role: target.roleGroup.name.toUpperCase(),
+      isCreator: false,
     } as CurrentRequestBetGroup
   } catch (error) {
-    console.error('Unfollowing group error:', error)
+    console.error('Update request status error:', error)
     throw error
   }
 }

@@ -24,9 +24,13 @@ const createDefaultConfig = (baseURL: string): AxiosRequestConfig => ({
 })
 
 /**
- * Brazuerao API client - for raw API calls
+ * Brazuerao API client - for raw API calls.
+ * Uses NEXT_PUBLIC_URL_BASE_API_BRAZUERAO when set; otherwise keeps the
+ * previous behavior (empty base, so callers pass absolute/relative URLs).
  */
-const apiBrazuerao = createApiClient(createDefaultConfig(''))
+const apiBrazuerao = createApiClient(
+  createDefaultConfig(URL_BASE_API_BRAZUERAO ?? '')
+)
 
 /**
  * Brazuerao App client - for authenticated app endpoints

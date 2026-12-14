@@ -1,5 +1,6 @@
 'use client'
 
+import { LoadingState } from '@/components/shared/LoadingState'
 import CreateGroupModal from '@/components/user/groups/CreateGroupModal'
 import EmptyState from '@/components/user/groups/EmptyState'
 import FindGroupsTab from '@/components/user/groups/FindGroupsTab'
@@ -18,9 +19,22 @@ import {
 import { GroupTabType, RuleBet, UserBetGroup } from '@/types/domain'
 import { Search } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 
+/**
+ * useSearchParams() must sit under a <Suspense> boundary, otherwise the
+ * static prerender of this route fails at build time
+ * (missing-suspense-with-csr-bailout).
+ */
 export default function GroupManagementPage() {
+  return (
+    <Suspense fallback={<LoadingState message="Carregando..." />}>
+      <GroupManagementContent />
+    </Suspense>
+  )
+}
+
+function GroupManagementContent() {
   const {
     userGroups: myGroups,
     createNewGroup,
@@ -238,6 +252,7 @@ export default function GroupManagementPage() {
             <MyGroupRequestCards
               userBetGroup={selectedGroup}
               onUpdateGroupInfo={handleUpdateGroupInfo}
+              onGroupChange={setSelectedGroup}
             />
           </div>
         )}

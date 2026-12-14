@@ -3,6 +3,14 @@
 import 'dotenv/config'
 import { defineConfig } from 'prisma/config'
 
+/**
+ * The Prisma CLI (migrate, db seed, studio) connects through DIRECT_URL:
+ * the non-pooled connection, required for migrations behind a pooler
+ * (Supabase/PgBouncer). Falls back to DATABASE_URL where both point to the
+ * same database (local, CI). `prisma generate` needs no URL at all.
+ */
+const url = process.env['DIRECT_URL'] ?? process.env['DATABASE_URL']
+
 export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
@@ -10,6 +18,6 @@ export default defineConfig({
     seed: 'ts-node prisma/seed.ts',
   },
   datasource: {
-    url: process.env['DIRECT_URL'],
+    url,
   },
 })

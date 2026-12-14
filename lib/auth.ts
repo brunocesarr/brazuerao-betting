@@ -1,8 +1,33 @@
+import {
+  INVALID_CREDENTIALS,
+  TOO_MANY_ATTEMPTS,
+} from '@/constants/auth.constants'
+import { prisma } from '@/lib/prisma'
+import {
+  consumeRateLimit,
+  getClientIp,
+  RATE_LIMITS,
+  resetRateLimit,
+} from '@/lib/rate-limit'
 import { getUserById } from '@/repositories/brazuerao.repository'
-import { compare } from 'bcryptjs'
+import { compare, hash } from 'bcryptjs'
+import { randomUUID } from 'crypto'
 import { NextAuthOptions } from 'next-auth'
 import CredentialsProvider from 'next-auth/providers/credentials'
-import { prisma } from './prisma'
+
+export { INVALID_CREDENTIALS, TOO_MANY_ATTEMPTS }
+
+/** Same cost as registration (repositories/user.repository.ts). */
+const BCRYPT_COST = 12
+
+let dummyHash: Promise<string> | undefined
+
+/**
+ * Hash compared when the email does not exist, so an unknown email takes as
+ * long as a wrong password (no timing-based account enumeration). Built once
+ * per server instance.
+ */
+const getDummyHash = () => (dummyHash ??= hash(randomUUID(), BCRYPT_COST))
 
 export const authOptions: NextAuthOptions = {
   session: {
@@ -10,7 +35,7 @@ export const authOptions: NextAuthOptions = {
     maxAge: 30 * 24 * 60 * 60, // 30 days
   },
   secret: process.env.NEXTAUTH_SECRET,
-  debug: process.env.NODE_ENV === 'development', // Debug em desenvolvimento
+  debug: process.env.NODE_ENV === 'development',
   pages: {
     signIn: '/login',
     signOut: '/',
@@ -23,27 +48,55 @@ export const authOptions: NextAuthOptions = {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Senha', type: 'password' },
       },
-      async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
-          throw new Error('Email e senha são obrigatórios')
+      async authorize(credentials, req) {
+        // 1) Every attempt counts against the client IP.
+        const ip = getClientIp(req?.headers)
+        const byIp = await consumeRateLimit(
+          'login:ip',
+          ip,
+          RATE_LIMITS.loginPerIp
+        )
+        if (!byIp.allowed) {
+          console.warn('[auth] login rate limited by IP', {
+            retryAfterSeconds: byIp.retryAfterSeconds,
+          })
+          throw new Error(TOO_MANY_ATTEMPTS)
         }
 
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email },
+        const email = credentials?.email?.trim()
+        const password = credentials?.password
+        if (!email || !password) throw new Error(INVALID_CREDENTIALS)
+
+        // 2) Attempts on one email, from any IP (slows distributed guessing).
+        //    Applies the same way to existing and unknown emails.
+        const byEmail = await consumeRateLimit(
+          'login:email',
+          email,
+          RATE_LIMITS.loginPerEmail
+        )
+        if (!byEmail.allowed) {
+          console.warn('[auth] login rate limited by email', {
+            retryAfterSeconds: byEmail.retryAfterSeconds,
+          })
+          throw new Error(TOO_MANY_ATTEMPTS)
+        }
+
+        // Case-insensitive: accounts created before emails were lowercased
+        // keep working.
+        const user = await prisma.user.findFirst({
+          where: { email: { equals: email, mode: 'insensitive' } },
         })
 
-        if (!user) {
-          throw new Error('Usuário não encontrado')
-        }
-
+        // Always run bcrypt, even for unknown emails (constant time).
         const isPasswordValid = await compare(
-          credentials.password,
-          user.password
+          password,
+          user?.password ?? (await getDummyHash())
         )
 
-        if (!isPasswordValid) {
-          throw new Error('Senha inválida')
-        }
+        if (!user || !isPasswordValid) throw new Error(INVALID_CREDENTIALS)
+
+        // A successful login clears the email counter.
+        await resetRateLimit('login:email', email)
 
         return {
           id: user.id,

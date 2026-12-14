@@ -44,6 +44,12 @@ export interface BetRuleDBModel {
   }[]
   isActive: boolean
   createdAt: Date
+  /**
+   * Teams scored by this rule may also score in later rules. Set only in
+   * frozen season snapshots (legacy 2023-2025 champion: 3 + 2 for the exact
+   * 1st position); never on ScoringRule rows, so new seasons never inherit it.
+   */
+  cumulative?: boolean
 }
 
 // ============================================================================
