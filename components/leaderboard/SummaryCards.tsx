@@ -34,10 +34,10 @@ export const SummaryCards = ({
   return (
     <section
       aria-label="Seu desempenho"
-      className="grid gap-3 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]"
+      className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]"
     >
       {/* Position + points */}
-      <div className="border-primary-400/30 from-primary-700/40 relative overflow-hidden rounded-3xl border bg-gradient-to-br to-[#141414] p-5">
+      <div className="border-primary-400/30 from-primary-700/40 relative min-w-0 overflow-hidden rounded-3xl border bg-gradient-to-br to-[#141414] p-4 sm:p-5">
         <div
           aria-hidden
           className="bg-primary-400/20 pointer-events-none absolute -top-10 -right-10 h-32 w-32 rounded-full blur-2xl"
@@ -46,8 +46,8 @@ export const SummaryCards = ({
           Seu desempenho
         </p>
         <div className="relative mt-3 flex items-end justify-between gap-4">
-          <div>
-            <p className="text-5xl leading-none font-black text-white tabular-nums">
+          <div className="min-w-0">
+            <p className="text-4xl leading-none font-black text-white tabular-nums sm:text-5xl">
               {entry ? ordinal(entry.position) : '—'}
             </p>
             {participants ? (
@@ -56,8 +56,8 @@ export const SummaryCards = ({
               </p>
             ) : null}
           </div>
-          <div className="text-right">
-            <p className="text-primary-100 text-4xl leading-none font-black tabular-nums">
+          <div className="shrink-0 text-right">
+            <p className="text-primary-100 text-3xl leading-none font-black tabular-nums sm:text-4xl">
               {totalScore}
             </p>
             <p className="mt-1 text-xs text-gray-400">pontos</p>
@@ -73,12 +73,12 @@ export const SummaryCards = ({
         >
           {isLeading ? (
             <>
-              <Crown className="h-4 w-4 text-yellow-300" />
+              <Crown className="h-4 w-4 shrink-0 text-yellow-300" />
               Você lidera o grupo!
             </>
           ) : (
             <>
-              <TrendingUp className="text-primary-300 h-4 w-4" />
+              <TrendingUp className="text-primary-300 h-4 w-4 shrink-0" />
               {gap === 0
                 ? 'Empatado com o líder'
                 : `${formatPts(gap)} atrás do líder`}
@@ -88,7 +88,7 @@ export const SummaryCards = ({
       </div>
 
       {/* Per rule */}
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+      <ul className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 xl:grid-cols-4">
         {rules.map((rule) => {
           const meta = getRuleMeta(rule.ruleType)
           const Icon = meta.icon
@@ -102,7 +102,7 @@ export const SummaryCards = ({
           return (
             <li
               key={rule.id}
-              className="flex flex-col rounded-2xl border border-white/10 bg-[#141414] p-4"
+              className="flex min-w-0 flex-col rounded-2xl border border-white/10 bg-[#141414] p-3 sm:p-4"
             >
               <span
                 className={cn(
@@ -113,13 +113,13 @@ export const SummaryCards = ({
                 <Icon className="h-4 w-4" />
               </span>
               <p
-                className="mt-3 line-clamp-2 text-xs leading-snug text-gray-400"
+                className="mt-3 line-clamp-2 text-xs leading-snug break-words text-gray-400"
                 title={rule.description}
               >
                 {rule.description}
               </p>
-              <div className="mt-auto flex items-end justify-between gap-2 pt-2">
-                <p className="text-2xl font-black text-white tabular-nums">
+              <div className="mt-auto flex flex-wrap items-end justify-between gap-x-2 pt-2">
+                <p className="text-xl font-black text-white tabular-nums sm:text-2xl">
                   {champion ? (hit ? 'Sim' : 'Não') : hits}
                 </p>
                 <p className="text-primary-200 text-xs font-semibold tabular-nums">

@@ -239,7 +239,7 @@ function GroupManagementContent() {
   const contentTab = () => {
     if (isLoading || isLoadingAuth) {
       return (
-        <div className="grid gap-4 p-4 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 p-3 sm:gap-4 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div
               key={i}
@@ -284,7 +284,7 @@ function GroupManagementContent() {
     <div className="min-h-screen bg-[#1a1a1a] pt-6 pb-16 sm:pt-10">
       <div className="mx-auto max-w-7xl space-y-6 px-3 sm:px-6 lg:px-8">
         {/* Hero */}
-        <header className="border-primary-500/20 from-primary-800 relative overflow-hidden rounded-3xl border bg-gradient-to-br via-[#0f1c1d] to-[#161616] p-5 shadow-2xl sm:p-8">
+        <header className="border-primary-500/20 from-primary-800 relative overflow-hidden rounded-3xl border bg-gradient-to-br via-[#0f1c1d] to-[#161616] p-4 shadow-2xl sm:p-8">
           <div
             aria-hidden
             className="bg-primary-500/20 pointer-events-none absolute -top-24 -right-16 h-64 w-64 rounded-full blur-3xl"
@@ -294,11 +294,11 @@ function GroupManagementContent() {
             className="pointer-events-none absolute -bottom-24 -left-10 h-56 w-56 rounded-full bg-purple-600/10 blur-3xl"
           />
 
-          <div className="relative">
-            <p className="text-primary-300 text-xs font-semibold tracking-[0.2em] uppercase">
+          <div className="relative min-w-0">
+            <p className="text-primary-300 text-[11px] font-semibold tracking-[0.16em] uppercase sm:text-xs sm:tracking-[0.2em]">
               Brazuerão{seasonLoading ? '' : ` · Temporada ${seasonYear}`}
             </p>
-            <h1 className="mt-2 text-3xl font-black tracking-tight text-white sm:text-4xl">
+            <h1 className="mt-2 text-2xl font-black tracking-tight text-white min-[360px]:text-3xl sm:text-4xl">
               Seus grupos
             </h1>
             <p className="mt-2 max-w-2xl text-sm text-gray-300 sm:text-base">
@@ -319,7 +319,7 @@ function GroupManagementContent() {
         </header>
 
         {/* Tabs + content */}
-        <section className="overflow-hidden rounded-3xl border border-white/10 bg-[#141414] shadow-xl">
+        <section className="min-w-0 overflow-hidden rounded-3xl border border-white/10 bg-[#141414] shadow-xl">
           <TabNavigation
             activeTab={activeTab}
             onTabChange={setActiveTab}
@@ -367,12 +367,16 @@ function HeroStat({
   value: number
 }) {
   return (
-    <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2.5">
-      <dt className="flex items-center gap-1.5 text-[11px] tracking-wider text-gray-400 uppercase">
-        <Icon className="text-primary-300 h-3.5 w-3.5" />
-        {label}
+    <div className="min-w-0 rounded-xl border border-white/10 bg-black/20 px-2.5 py-2.5 sm:px-3">
+      <dt className="flex min-w-0 items-center gap-1 text-[10px] tracking-wide text-gray-400 uppercase sm:gap-1.5 sm:text-[11px] sm:tracking-wider">
+        <Icon className="text-primary-300 h-3.5 w-3.5 shrink-0" />
+        <span className="truncate" title={label}>
+          {label}
+        </span>
       </dt>
-      <dd className="text-xl font-black text-white tabular-nums">{value}</dd>
+      <dd className="text-lg font-black text-white tabular-nums sm:text-xl">
+        {value}
+      </dd>
     </div>
   )
 }

@@ -24,36 +24,45 @@ export default function ConfirmDialog({
   onCancel,
   variant = 'info',
 }: ConfirmDialogProps) {
-  // Close on Escape key
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onCancel()
-      }
+      if (e.key === 'Escape' && isOpen) onCancel()
     }
     window.addEventListener('keydown', handleEscape)
     return () => window.removeEventListener('keydown', handleEscape)
   }, [isOpen, onCancel])
 
+  useEffect(() => {
+    if (!isOpen) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [isOpen])
+
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto">
+    <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/70 bg-opacity-50 transition-opacity"
+        className="fixed inset-0 bg-black/70 transition-opacity"
         onClick={onCancel}
       />
 
       {/* Dialog */}
-      <div className="flex min-h-full items-center justify-center p-4">
-        <div className="relative transform overflow-hidden rounded-lg bg-white shadow-xl transition-all w-full max-w-md">
-          {/* Content */}
-          <div className="bg-white px-6 py-5">
-            <div className="flex items-start">
-              {/* Icon */}
+      <div className="flex min-h-full items-end justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:items-center sm:p-4">
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirm-dialog-title"
+          className="relative w-full max-w-md transform overflow-hidden rounded-2xl bg-white shadow-xl transition-all"
+        >
+          <div className="bg-white px-4 py-5 sm:px-6">
+            <div className="flex items-start gap-3 sm:gap-4">
               <div
-                className={`flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full ${
+                className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full sm:h-12 sm:w-12 ${
                   variant === 'danger'
                     ? 'bg-red-100'
                     : variant === 'warning'
@@ -108,17 +117,22 @@ export default function ConfirmDialog({
                 )}
               </div>
 
-              {/* Text */}
-              <div className="ml-4 mt-0 text-left">
-                <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
+              <div className="min-w-0 text-left">
+                <h3
+                  id="confirm-dialog-title"
+                  className="text-base font-semibold break-words text-gray-900 sm:text-lg"
+                >
+                  {title}
+                </h3>
                 <div className="mt-2 text-sm text-gray-500">{message}</div>
               </div>
             </div>
           </div>
 
-          {/* Buttons */}
-          <div className="bg-gray-50 px-6 py-4 flex flex-row-reverse gap-3">
+          {/* Mobile: botões empilhados e largos; desktop: lado a lado */}
+          <div className="flex flex-col gap-2 bg-gray-50 px-4 py-4 sm:flex-row-reverse sm:gap-3 sm:px-6">
             <Button
+              className="w-full sm:w-auto"
               type="button"
               variant={variant === 'danger' ? 'danger' : 'primary'}
               onClick={onConfirm}
@@ -126,7 +140,7 @@ export default function ConfirmDialog({
               {confirmText}
             </Button>
             <Button
-              className="rounded-md ring-1 ring-inset ring-gray-300 hover:bg-gray-50"
+              className="w-full rounded-md ring-1 ring-gray-300 ring-inset hover:bg-gray-50 sm:w-auto"
               type="button"
               variant="ghost"
               onClick={onCancel}

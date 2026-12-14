@@ -39,8 +39,8 @@ export default function FindGroupsTab({
   }
 
   return (
-    <div className="p-4 sm:p-6">
-      <div className="mb-6 space-y-2">
+    <div className="min-w-0 p-3 sm:p-6">
+      <div className="mb-5 min-w-0 space-y-2 sm:mb-6">
         <SearchBar
           value={searchQuery}
           onChange={onSearchChange}
@@ -54,7 +54,7 @@ export default function FindGroupsTab({
       </div>
 
       {groups.length > 0 ? (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 lg:grid-cols-3">
           {[...groups]
             .sort((a, b) => a.name.localeCompare(b.name))
             .map((group) => (

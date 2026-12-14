@@ -39,13 +39,13 @@ export const LeaderboardExpandedDetails = ({
   )
 
   return (
-    <div className="border-t border-white/10 bg-black/30 px-3 py-4 sm:px-4 lg:px-5">
+    <div className="min-w-0 border-t border-white/10 bg-black/30 px-3 py-4 sm:px-4 lg:px-5">
       {sections.length === 0 ? (
         <p className="py-4 text-center text-sm text-gray-500 italic">
           Nenhuma aposta registrada
         </p>
       ) : (
-        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {sections.map(({ rule, score, teams }) => {
             const meta = getRuleMeta(rule.ruleType)
             const Icon = meta.icon
@@ -55,10 +55,10 @@ export const LeaderboardExpandedDetails = ({
             return (
               <li
                 key={rule.id}
-                className="rounded-2xl border border-white/10 bg-[#141414] p-3"
+                className="min-w-0 rounded-2xl border border-white/10 bg-[#141414] p-3"
               >
                 <div className="mb-2 flex items-start justify-between gap-2">
-                  <p className="flex min-w-0 items-center gap-2 text-sm font-semibold text-gray-200">
+                  <p className="flex min-w-0 flex-1 items-start gap-2 text-sm font-semibold text-gray-200">
                     <span
                       className={cn(
                         'grid h-7 w-7 shrink-0 place-items-center rounded-lg border',
@@ -67,7 +67,10 @@ export const LeaderboardExpandedDetails = ({
                     >
                       <Icon className="h-3.5 w-3.5" />
                     </span>
-                    <span className="truncate" title={rule.description}>
+                    <span
+                      className="line-clamp-2 min-w-0 pt-1 leading-snug break-words"
+                      title={rule.description}
+                    >
                       {rule.description}
                     </span>
                   </p>
@@ -102,7 +105,7 @@ export const LeaderboardExpandedDetails = ({
                       <span
                         key={`${team}-${idx}`}
                         className={cn(
-                          'rounded-md px-2 py-0.5 text-xs font-medium',
+                          'max-w-full truncate rounded-md px-2 py-0.5 text-xs font-medium',
                           champion
                             ? 'bg-yellow-400/15 text-yellow-100'
                             : 'bg-white/10 text-gray-200'
@@ -124,10 +127,10 @@ export const LeaderboardExpandedDetails = ({
       {entry.predictions?.length > 0 &&
         (showPredictions ? (
           <div className="mt-4">
-            <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
-              <ListOrdered className="text-primary-300 h-3.5 w-3.5" />
+            <p className="mb-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
+              <ListOrdered className="text-primary-300 h-3.5 w-3.5 shrink-0" />
               Palpite completo
-              <span className="font-normal normal-case text-gray-500">
+              <span className="font-normal text-gray-500 normal-case">
                 · acertos em destaque
               </span>
             </p>
@@ -138,25 +141,27 @@ export const LeaderboardExpandedDetails = ({
                   <li
                     key={`${team}-${index}`}
                     className={cn(
-                      'flex items-center gap-2 rounded-lg border px-2 py-1.5 text-xs',
+                      'flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-xs',
                       hit
                         ? 'border-primary-400/40 bg-primary-500/10 text-white'
                         : 'border-white/5 bg-white/[0.02] text-gray-400'
                     )}
                   >
-                    <span className="w-5 shrink-0 text-right font-bold tabular-nums text-gray-500">
+                    <span className="w-5 shrink-0 text-right font-bold text-gray-500 tabular-nums">
                       {index + 1}
                     </span>
-                    <span className="truncate">{team}</span>
+                    <span className="min-w-0 truncate" title={team}>
+                      {team}
+                    </span>
                   </li>
                 )
               })}
             </ol>
           </div>
         ) : (
-          <p className="mt-4 flex items-center gap-1.5 text-xs text-gray-500">
-            <EyeOff className="h-3.5 w-3.5" />O palpite completo fica visível
-            após o encerramento das apostas.
+          <p className="mt-4 flex items-start gap-1.5 text-xs text-gray-500">
+            <EyeOff className="mt-0.5 h-3.5 w-3.5 shrink-0" />O palpite completo
+            fica visível após o encerramento das apostas.
           </p>
         ))}
     </div>

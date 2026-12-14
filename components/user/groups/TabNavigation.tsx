@@ -11,10 +11,17 @@ interface TabNavigationProps {
 const TABS: {
   id: GroupTabType
   label: string
+  /** Rótulo curto para telas < 640px. */
+  shortLabel: string
   icon: React.ComponentType<{ className?: string }>
 }[] = [
-  { id: 'my-groups', label: 'Meus grupos', icon: Users },
-  { id: 'find-groups', label: 'Procurar grupos', icon: Search },
+  { id: 'my-groups', label: 'Meus grupos', shortLabel: 'Meus', icon: Users },
+  {
+    id: 'find-groups',
+    label: 'Procurar grupos',
+    shortLabel: 'Procurar',
+    icon: Search,
+  },
 ]
 
 export default function TabNavigation({
@@ -38,16 +45,18 @@ export default function TabNavigation({
               type="button"
               role="tab"
               aria-selected={active}
+              aria-label={tab.label}
               onClick={() => onTabChange(tab.id)}
               className={cn(
-                'flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all',
+                'flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-sm font-semibold whitespace-nowrap transition-all sm:gap-2 sm:px-4',
                 active
                   ? 'bg-primary-600 text-white shadow-md'
                   : 'text-gray-400 hover:bg-white/5 hover:text-white'
               )}
             >
-              <Icon className="h-4 w-4" />
-              {tab.label}
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="sm:hidden">{tab.shortLabel}</span>
+              <span className="hidden sm:inline">{tab.label}</span>
               {tab.id === 'my-groups' && (
                 <span
                   className={cn(

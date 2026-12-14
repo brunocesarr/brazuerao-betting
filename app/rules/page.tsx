@@ -192,7 +192,7 @@ function RulesContent() {
     <div className="min-h-screen bg-[#1a1a1a] pt-6 pb-16 sm:pt-10">
       <div className="container mx-auto max-w-6xl space-y-6 px-3 sm:px-4">
         {/* Hero */}
-        <header className="border-primary-500/20 from-primary-800 relative overflow-hidden rounded-3xl border bg-gradient-to-br via-[#0f1c1d] to-[#161616] p-5 shadow-2xl sm:p-8">
+        <header className="border-primary-500/20 from-primary-800 relative overflow-hidden rounded-3xl border bg-gradient-to-br via-[#0f1c1d] to-[#161616] p-4 shadow-2xl sm:p-8">
           <div
             aria-hidden
             className="bg-primary-500/20 pointer-events-none absolute -top-24 -right-16 h-64 w-64 rounded-full blur-3xl"
@@ -202,12 +202,12 @@ function RulesContent() {
             className="pointer-events-none absolute -bottom-24 -left-10 h-56 w-56 rounded-full bg-purple-600/10 blur-3xl"
           />
 
-          <div className="relative">
-            <p className="text-primary-300 flex items-center gap-2 text-xs font-semibold tracking-[0.2em] uppercase">
-              <BookOpen className="h-4 w-4" />
+          <div className="relative min-w-0">
+            <p className="text-primary-300 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold tracking-[0.16em] uppercase sm:text-xs sm:tracking-[0.2em]">
+              <BookOpen className="h-4 w-4 shrink-0" />
               Regulamento{season ? ` · Temporada ${season}` : ''}
             </p>
-            <h1 className="mt-2 text-3xl font-black tracking-tight text-white sm:text-4xl">
+            <h1 className="mt-2 text-2xl font-black tracking-tight break-words text-white min-[360px]:text-3xl sm:text-4xl">
               {selectedGroup
                 ? `Regras do ${selectedGroup.name}`
                 : 'Regras do Brazuerão'}
@@ -218,7 +218,7 @@ function RulesContent() {
                 : 'Regras padrão do site. Cada grupo pode escolher as próprias regras, e elas podem mudar de um ano para outro.'}
             </p>
 
-            <dl className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+            <dl className="mt-5 grid grid-cols-2 gap-2 sm:mt-6 sm:grid-cols-4 sm:gap-3">
               <Stat label="Temporada" value={season ? String(season) : '—'} />
               <Stat
                 label="Origem"
@@ -266,8 +266,13 @@ function RulesContent() {
           </Notice>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
-          <main className="space-y-6">
+        {/*
+          grid-cols-1 = repeat(1, minmax(0, 1fr)): sem isso, a coluna implícita
+          é "auto" e cresce até o conteúdo mais largo (textos com truncate),
+          estourando a largura da tela no mobile.
+        */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+          <main className="min-w-0 space-y-6">
             {/* Scoring */}
             <Section
               icon={Trophy}
@@ -275,7 +280,7 @@ function RulesContent() {
               subtitle="As regras são avaliadas nesta ordem."
             >
               {isLoadingRules ? (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {[0, 1, 2, 3].map((i) => (
                     <div
                       key={i}
@@ -284,7 +289,7 @@ function RulesContent() {
                   ))}
                 </div>
               ) : rules.length > 0 ? (
-                <ol className="grid gap-3 sm:grid-cols-2">
+                <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {rules.map((rule, index) => (
                     <RuleCard
                       key={rule.id}
@@ -323,7 +328,7 @@ function RulesContent() {
               title="Como a pontuação funciona"
               subtitle="Do palpite ao ranking do grupo."
             >
-              <ol className="grid gap-3 sm:grid-cols-3">
+              <ol className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {[
                   {
                     title: 'Monte sua tabela',
@@ -340,30 +345,32 @@ function RulesContent() {
                 ].map((step, index) => (
                   <li
                     key={step.title}
-                    className="rounded-2xl border border-white/10 bg-black/20 p-4"
+                    className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-4"
                   >
                     <span className="bg-primary-500/15 text-primary-200 grid h-8 w-8 place-items-center rounded-lg text-sm font-black">
                       {index + 1}
                     </span>
-                    <p className="mt-3 font-semibold text-white">
+                    <p className="mt-3 font-semibold break-words text-white">
                       {step.title}
                     </p>
-                    <p className="mt-1 text-sm text-gray-400">{step.text}</p>
+                    <p className="mt-1 text-sm break-words text-gray-400">
+                      {step.text}
+                    </p>
                   </li>
                 ))}
               </ol>
             </Section>
           </main>
 
-          <aside className="space-y-6 lg:sticky lg:top-24">
+          <aside className="min-w-0 space-y-6 lg:sticky lg:top-24">
             {/* Group challenge */}
             {selectedGroup?.challenge && (
-              <div className="relative overflow-hidden rounded-3xl border border-yellow-400/30 bg-gradient-to-br from-yellow-400/[0.12] via-[#1b1a14] to-[#141414] p-5">
+              <div className="relative overflow-hidden rounded-3xl border border-yellow-400/30 bg-gradient-to-br from-yellow-400/[0.12] via-[#1b1a14] to-[#141414] p-4 sm:p-5">
                 <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.18em] text-yellow-300 uppercase">
                   <Gift className="h-3.5 w-3.5" />
                   Desafio do grupo
                 </p>
-                <p className="mt-3 text-sm whitespace-pre-line text-gray-100">
+                <p className="mt-3 text-sm break-words whitespace-pre-line text-gray-100">
                   {selectedGroup.challenge}
                 </p>
               </div>
@@ -381,7 +388,7 @@ function RulesContent() {
                       <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-white/10 text-xs font-bold text-white tabular-nums">
                         {index + 1}
                       </span>
-                      <span className="pt-0.5">{item}</span>
+                      <span className="min-w-0 pt-0.5 break-words">{item}</span>
                     </li>
                   )
                 )}
@@ -413,7 +420,7 @@ function RulesContent() {
 
             <Link
               href="/betting"
-              className="btn-primary w-full rounded-xl py-3"
+              className="btn-primary w-full rounded-xl py-3 text-center"
             >
               Montar minha classificação
             </Link>
@@ -426,11 +433,13 @@ function RulesContent() {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2.5">
-      <dt className="text-[11px] tracking-wider text-gray-400 uppercase">
+    <div className="min-w-0 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5">
+      <dt className="truncate text-[11px] tracking-wider text-gray-400 uppercase">
         {label}
       </dt>
-      <dd className="truncate text-sm font-semibold text-white">{value}</dd>
+      <dd className="truncate text-sm font-semibold text-white" title={value}>
+        {value}
+      </dd>
     </div>
   )
 }
@@ -450,17 +459,21 @@ function Section({
 }) {
   return (
     <section
-      className={`rounded-3xl border border-white/10 bg-[#141414] shadow-xl ${
-        compact ? 'p-5' : 'p-4 sm:p-6'
+      className={`min-w-0 rounded-3xl border border-white/10 bg-[#141414] shadow-xl ${
+        compact ? 'p-4 sm:p-5' : 'p-4 sm:p-6'
       }`}
     >
       <div className="mb-4 flex items-start gap-3">
         <span className="bg-primary-500/15 text-primary-300 grid h-9 w-9 shrink-0 place-items-center rounded-xl">
           <Icon className="h-5 w-5" />
         </span>
-        <div>
-          <h2 className="text-base font-bold text-white sm:text-lg">{title}</h2>
-          {subtitle && <p className="text-xs text-gray-400">{subtitle}</p>}
+        <div className="min-w-0">
+          <h2 className="text-base font-bold break-words text-white sm:text-lg">
+            {title}
+          </h2>
+          {subtitle && (
+            <p className="text-xs break-words text-gray-400">{subtitle}</p>
+          )}
         </div>
       </div>
       {children}
@@ -487,7 +500,7 @@ function Notice({
       }`}
     >
       <Icon className="mt-0.5 h-5 w-5 shrink-0" />
-      <p>{children}</p>
+      <p className="min-w-0 break-words">{children}</p>
     </div>
   )
 }

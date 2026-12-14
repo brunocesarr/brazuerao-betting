@@ -207,7 +207,7 @@ export default function AdminRulesPage() {
         </header>
 
         <section className="rounded-3xl border border-white/10 bg-[#141414] p-4 shadow-xl sm:p-6">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold text-white">
               Regras ativas{' '}
               <span className="text-sm font-normal text-gray-500">
@@ -240,47 +240,49 @@ export default function AdminRulesPage() {
                       busyId === rule.id && 'opacity-50'
                     )}
                   >
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-xs font-black text-white tabular-nums">
-                      {rule.priority}
-                    </span>
-                    <span
-                      className={cn(
-                        'grid h-10 w-10 shrink-0 place-items-center rounded-xl border',
-                        meta.accent
-                      )}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-semibold text-white">
-                          {rule.description}
-                        </p>
-                        {rule.isDefault && (
-                          <span className="bg-primary-500/20 text-primary-100 rounded-full px-2 py-0.5 text-[10px] font-bold">
-                            Padrão
-                          </span>
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-xs font-black text-white tabular-nums">
+                        {rule.priority}
+                      </span>
+                      <span
+                        className={cn(
+                          'grid h-10 w-10 shrink-0 place-items-center rounded-xl border',
+                          meta.accent
                         )}
-                      </div>
-                      <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-400">
-                        <span>{meta.label}</span>·
-                        <span className="text-primary-200 font-semibold">
-                          {formatPoints(rule.points)}
-                        </span>
-                        {rule.ranges?.length ? (
-                          <>
-                            ·
-                            <span>
-                              {rule.ranges.map(formatRange).join(', ')}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold text-white">
+                            {rule.description}
+                          </p>
+                          {rule.isDefault && (
+                            <span className="bg-primary-500/20 text-primary-100 rounded-full px-2 py-0.5 text-[10px] font-bold">
+                              Padrão
                             </span>
-                          </>
-                        ) : null}
-                        ·
-                        <span className="inline-flex items-center gap-1">
-                          <Users className="h-3 w-3" />
-                          {rule.groupsCount} grupo(s)
-                        </span>
-                      </p>
+                          )}
+                        </div>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-400">
+                          <span>{meta.label}</span>·
+                          <span className="text-primary-200 font-semibold">
+                            {formatPoints(rule.points)}
+                          </span>
+                          {rule.ranges?.length ? (
+                            <>
+                              ·
+                              <span>
+                                {rule.ranges.map(formatRange).join(', ')}
+                              </span>
+                            </>
+                          ) : null}
+                          ·
+                          <span className="inline-flex items-center gap-1">
+                            <Users className="h-3 w-3" />
+                            {rule.groupsCount} grupo(s)
+                          </span>
+                        </p>
+                      </div>
                     </div>
                     <div className="flex shrink-0 gap-2">
                       <button

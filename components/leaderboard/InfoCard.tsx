@@ -24,17 +24,17 @@ export const InfoCard = ({ rules, year, groupId }: InfoCardProps) => {
   if (groupId) params.set('groupId', groupId)
 
   return (
-    <section className="border-primary-400/20 rounded-3xl border bg-[#141414] p-5 shadow-xl sm:p-6">
+    <section className="border-primary-400/20 min-w-0 rounded-3xl border bg-[#141414] p-4 shadow-xl sm:p-6">
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-start gap-3">
+        <div className="flex min-w-0 items-start gap-3">
           <span className="bg-primary-500/15 text-primary-300 grid h-9 w-9 shrink-0 place-items-center rounded-xl">
             <Lightbulb className="h-5 w-5" />
           </span>
-          <div>
-            <h3 className="text-base font-bold text-white sm:text-lg">
+          <div className="min-w-0">
+            <h3 className="text-base font-bold break-words text-white sm:text-lg">
               Como funciona a pontuação{year ? ` em ${year}` : ''}
             </h3>
-            <p className="text-xs text-gray-400">
+            <p className="text-xs break-words text-gray-400">
               {hasCumulative
                 ? 'Nesta temporada, o campeão acertado também soma a posição exata. Os demais times pontuam uma única vez, na regra de maior prioridade.'
                 : 'Cada time pontua uma única vez, na regra de maior prioridade que acertar.'}
@@ -43,21 +43,25 @@ export const InfoCard = ({ rules, year, groupId }: InfoCardProps) => {
         </div>
         <Link
           href={`/rules${params.toString() ? `?${params}` : ''}`}
-          className="text-primary-200 hover:text-primary-100 inline-flex shrink-0 items-center gap-1 text-sm font-semibold"
+          className="text-primary-200 hover:text-primary-100 inline-flex min-h-11 shrink-0 items-center gap-1 self-start text-sm font-semibold sm:min-h-0"
         >
           Ver regras completas
           <ArrowRight className="h-4 w-4" />
         </Link>
       </div>
 
-      <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {/*
+        grid-cols-1 = repeat(1, minmax(0,1fr)). Sem ele a coluna implícita é
+        "auto" e cresce até a largura do texto, estourando a tela no mobile.
+      */}
+      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {rules.map((rule, index) => {
           const meta = getRuleMeta(rule.ruleType ?? '')
           const Icon = meta.icon
           return (
             <li
               key={rule.id}
-              className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/20 p-3"
+              className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/10 bg-black/20 p-3"
             >
               <span
                 className={cn(
@@ -71,12 +75,16 @@ export const InfoCard = ({ rules, year, groupId }: InfoCardProps) => {
                 <p className="text-[10px] font-semibold tracking-wider text-gray-500 uppercase">
                   {index + 1}ª regra
                 </p>
-                <p className="truncate text-sm font-semibold text-white">
+                {/* Quebra em até 2 linhas em vez de cortar o texto */}
+                <p
+                  className="line-clamp-2 text-sm leading-snug font-semibold break-words text-white"
+                  title={rule.description}
+                >
                   {rule.description}
                 </p>
                 {rule.cumulative && (
-                  <p className="flex items-center gap-1 text-[11px] text-yellow-200">
-                    <Repeat className="h-3 w-3" />
+                  <p className="mt-0.5 flex items-center gap-1 text-[11px] text-yellow-200">
+                    <Repeat className="h-3 w-3 shrink-0" />
                     Também pontua nas seguintes
                   </p>
                 )}

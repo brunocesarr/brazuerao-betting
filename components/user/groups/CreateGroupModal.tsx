@@ -385,7 +385,7 @@ export default function CreateEditGroupModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="group-modal-title"
-        className="animate-slide-in-up border-primary-500/20 flex max-h-[95vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border bg-[#141414] shadow-2xl sm:max-h-[90vh] sm:rounded-3xl"
+        className="animate-slide-in-up border-primary-500/20 flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border bg-[#141414] shadow-2xl sm:max-h-[90dvh] sm:rounded-3xl"
       >
         {/* Header */}
         <div className="from-primary-800 relative overflow-hidden border-b border-white/10 bg-gradient-to-br via-[#0f1c1d] to-[#141414] px-5 py-5 sm:px-6">
@@ -758,7 +758,7 @@ export default function CreateEditGroupModal({
           </div>
 
           {/* Footer */}
-          <div className="flex flex-col gap-3 border-t border-white/10 bg-[#101718]/95 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="flex flex-col gap-3 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <p className="hidden min-w-0 truncate text-xs text-gray-400 sm:block">
               {formData.isPrivate ? 'Privado' : 'Público'}
               {sortedRules.length > 0 && ` · ${checkedCount} regra(s)`}

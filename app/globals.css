@@ -787,31 +787,46 @@ input[type='number'] {
 }
 
 /* ==========================================================================
- DATE PICKER
+ MOBILE / DIALOGS
+ Regras em @layer base para NÃO sobrescrever utilitários dos componentes
+ (antes, CSS sem camada vencia overflow-hidden, text-3xl etc.)
  ========================================================================== */
-/* DatePicker Mobile Optimizations */
-@media (max-width: 768px) {
-  /* Prevent body scroll when dialog is open */
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* Evita rolagem horizontal por blobs/elementos decorativos sem quebrar o sticky */
+  body {
+    overflow-x: clip;
+  }
+
+  /* Trava o scroll do body com dialog Radix aberto */
   body:has([data-state='open'][role='dialog']) {
     overflow: hidden;
   }
 
-  /* Full screen dialog on mobile */
-  [role='dialog'] {
-    max-height: 95vh;
-    overflow-y: auto;
-  }
-
-  /* Larger touch targets */
-  [role='dialog'] button {
-    min-height: 44px;
-    min-width: 44px;
+  /* Evita o zoom do iOS ao focar. Utilitários (text-3xl, sm:text-sm) continuam vencendo. */
+  @media (max-width: 767px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    select,
+    textarea {
+      font-size: 16px;
+    }
   }
 }
 
-/* Prevent iOS zoom on input focus */
-@media (max-width: 768px) {
-  input[type='number'] {
-    font-size: 16px !important;
+/* Calendário: cabe em telas de 320–380px (cobre react-day-picker v8/v9 e shadcn) */
+@media (max-width: 380px) {
+  .rdp,
+  .rdp-root,
+  [data-slot='calendar'] {
+    --rdp-cell-size: 34px;
+    --rdp-day-width: 34px;
+    --rdp-day-height: 34px;
+    --rdp-day_button-width: 32px;
+    --rdp-day_button-height: 32px;
+    --cell-size: 2.125rem;
   }
 }

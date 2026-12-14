@@ -86,15 +86,15 @@ function Podium() {
   return (
     <div
       aria-hidden="true"
-      className="relative mx-auto flex max-w-sm items-end justify-center gap-3 pt-24"
+      className="relative mx-auto flex max-w-sm items-end justify-center gap-2 pt-20 sm:gap-3 sm:pt-24"
     >
-      <span className="animate-float absolute top-0 left-1/2 -translate-x-1/2 text-7xl drop-shadow-2xl">
+      <span className="animate-float absolute top-0 left-1/2 -translate-x-1/2 text-6xl sm:text-7xl drop-shadow-2xl">
         🏆
       </span>
       {steps.map((step) => (
         <div
           key={step.place}
-          className={`flex w-24 items-start justify-center rounded-t-2xl bg-gradient-to-b pt-3 text-2xl font-extrabold text-gray-900/80 shadow-xl ${step.height} ${step.color}`}
+          className={`flex w-20 items-start sm:w-24 justify-center rounded-t-2xl bg-gradient-to-b pt-3 text-2xl font-extrabold text-gray-900/80 shadow-xl ${step.height} ${step.color}`}
         >
           {step.place}
         </div>
@@ -143,7 +143,7 @@ export default function HomeHero({
         <div className="animate-blob animation-delay-2000 absolute top-24 -right-24 h-96 w-96 rounded-full bg-yellow-400/10 blur-3xl" />
       </div>
 
-      <div className="relative container mx-auto max-w-6xl px-4 pt-10 pb-20 md:pt-14 md:pb-28">
+      <div className="relative container mx-auto max-w-6xl px-4 pt-8 pb-16 md:pt-14 md:pb-28">
         {/* New version announcement */}
         <Link
           href="#novidades"
@@ -176,14 +176,14 @@ export default function HomeHero({
                   {content.badge}
                 </span>
 
-                <h1 className="mb-5 text-4xl leading-tight font-extrabold tracking-tight sm:text-5xl md:text-6xl">
+                <h1 className="mb-5 text-3xl leading-tight font-extrabold tracking-tight break-words min-[360px]:text-4xl sm:text-5xl md:text-6xl">
                   {content.title}{' '}
                   <span className="bg-gradient-to-r from-yellow-200 via-yellow-300 to-yellow-500 bg-clip-text text-transparent">
                     {content.highlight}
                   </span>
                 </h1>
 
-                <p className="mx-auto mb-8 max-w-xl text-lg leading-relaxed text-primary-100 md:text-xl lg:mx-0">
+                <p className="mx-auto mb-8 max-w-xl text-base leading-relaxed sm:text-lg text-primary-100 md:text-xl lg:mx-0">
                   {content.subtitle}
                 </p>
 
