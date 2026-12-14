@@ -1,10 +1,16 @@
 'use client'
 
 import { BetGroupSelectSimple } from '@/components/betting/BetGroupSelect'
+import BettingEmptyState from '@/components/betting/BettingEmptyState'
+import BettingHeader, {
+  type BettingStatus,
+} from '@/components/betting/BettingHeader'
+import PredictionSummary from '@/components/betting/PredictionSummary'
+import SaveBar from '@/components/betting/SaveBar'
 import SortableTableRow from '@/components/betting/SortableTableRow'
-import Checkbox from '@/components/shared/Checkbox'
+import ZoneLegend from '@/components/betting/ZoneLegend'
 import { LoadingState } from '@/components/shared/LoadingState'
-import EmptyState from '@/components/user/groups/EmptyState'
+import { Switch } from '@/components/ui/switch'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
@@ -22,11 +28,14 @@ import {
 import { UserBetGroup } from '@/types/domain'
 import { isBetOutdated, normalizeTeamName } from '@/utils/team-name.utils'
 import {
+  type Announcements,
   closestCenter,
   DndContext,
   DragEndEvent,
   KeyboardSensor,
+  type Modifier,
   PointerSensor,
+  type UniqueIdentifier,
   useSensor,
   useSensors,
 } from '@dnd-kit/core'
@@ -36,9 +45,21 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { CalendarClock, DoorClosedLockedIcon } from 'lucide-react'
+import {
+  AlertTriangle,
+  CalendarClock,
+  DoorClosedLockedIcon,
+  GripVertical,
+  RefreshCw,
+} from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+
+/** Keeps dragged rows on the vertical axis (no extra dependency needed). */
+const restrictToVerticalAxis: Modifier = ({ transform }) => ({
+  ...transform,
+  x: 0,
+})
 
 /**
  * useSearchParams() must sit under a <Suspense> boundary, otherwise the
@@ -60,7 +81,12 @@ interface TeamListInfo {
 
 function BettingContent() {
   const { userBets, userGroups, isLoading: authLoading, saveMyBet } = useAuth()
-  const { season, year: seasonYear, isLoading: seasonLoading } = useSeason()
+  const {
+    season,
+    year: seasonYear,
+    betsCloseAt,
+    isLoading: seasonLoading,
+  } = useSeason()
   const { showToast } = useToast()
   const { confirm } = useConfirmDialog()
   const params = useSearchParams()
@@ -75,6 +101,8 @@ function BettingContent() {
   const [teamListInfo, setTeamListInfo] = useState<TeamListInfo | null>(null)
   /** The saved bet does not have the same teams as the current list. */
   const [betOutdated, setBetOutdated] = useState(false)
+  /** The user reordered something in this session (unsaved-changes guard). */
+  const [touched, setTouched] = useState(false)
 
   const { isExpired: isGroupExpired, deadline } = useBetDeadline(
     selectedGroupId,
@@ -109,6 +137,39 @@ function BettingContent() {
     return JSON.stringify(predictions) !== JSON.stringify(savedPredictions)
   }, [predictions, savedPredictions, isExpired, betOutdated])
 
+  /** Saved position of each team, to show gains/losses per row. */
+  const savedPositionByTeam = useMemo(
+    () => new Map(savedPredictions.map((p) => [p.teamName, p.position])),
+    [savedPredictions]
+  )
+
+  const changedCount = useMemo(() => {
+    if (savedPredictions.length === 0) return 0
+    return predictions.filter(
+      (p) => savedPositionByTeam.get(p.teamName) !== p.position
+    ).length
+  }, [predictions, savedPredictions.length, savedPositionByTeam])
+
+  const hasSavedBet = savedPredictions.length > 0
+  const canReset = hasSavedBet && changedCount > 0 && !isExpired
+
+  const selectedGroup = userGroups.find(
+    (group) => group.groupId === selectedGroupId
+  )
+  const targetLabel = saveForAll
+    ? userGroups.length > 1
+      ? 'Todos os grupos'
+      : (userGroups[0]?.name ?? 'Aposta padrão')
+    : (selectedGroup?.name ?? 'Selecione um grupo')
+
+  const bettingStatus: BettingStatus = isSeasonFinished
+    ? 'finished'
+    : isSeasonUpcoming
+      ? 'upcoming'
+      : isExpired
+        ? 'closed'
+        : 'open'
+
   useEffect(() => {
     if (!authLoading && !isSaving) {
       initializeBettingData()
@@ -120,6 +181,17 @@ function BettingContent() {
       loadPredictions(selectedGroupId)
     }
   }, [selectedGroupId, authLoading])
+
+  // Warn before leaving the page with reordered, unsaved predictions.
+  useEffect(() => {
+    if (!touched || !hasChanges) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [touched, hasChanges])
 
   const initializeBettingData = useCallback(() => {
     const mostRecentBet = getMostRecentBet(userBets)
@@ -156,6 +228,7 @@ function BettingContent() {
     async (groupId: string | null) => {
       try {
         setIsLoadingBet(true)
+        setTouched(false)
 
         // Teams of the ACTIVE season (not just whatever the live source
         // shows, which is last year's table until the new league starts).
@@ -252,6 +325,7 @@ function BettingContent() {
       const { active, over } = event
       if (!over || active.id === over.id) return
 
+      setTouched(true)
       setPredictions((items) => {
         const oldIndex = items.findIndex((item) => item.teamId === active.id)
         const newIndex = items.findIndex((item) => item.teamId === over.id)
@@ -273,6 +347,7 @@ function BettingContent() {
       const targetIndex = direction === 'up' ? index - 1 : index + 1
       if (targetIndex < 0 || targetIndex >= predictions.length) return
 
+      setTouched(true)
       setPredictions((items) => {
         const newItems = [...items]
         ;[newItems[index], newItems[targetIndex]] = [
@@ -288,6 +363,13 @@ function BettingContent() {
     },
     [predictions.length, isExpired]
   )
+
+  /** Back to the last saved bet. */
+  const resetChanges = useCallback(() => {
+    if (isExpired || savedPredictions.length === 0) return
+    setPredictions(savedPredictions)
+    setTouched(false)
+  }, [isExpired, savedPredictions])
 
   const handleSubmit = async () => {
     if (isExpired) return
@@ -322,6 +404,7 @@ function BettingContent() {
       if (success) {
         setSavedPredictions(predictions)
         setBetOutdated(false)
+        setTouched(false)
       }
     } catch (error) {
       console.error('Failed to save bet:', error)
@@ -370,23 +453,52 @@ function BettingContent() {
     return 'Você pode editar sua aposta a qualquer momento durante a temporada'
   }
 
+  /** Screen-reader messages in Portuguese for keyboard drag and drop. */
+  const dndAccessibility = useMemo(() => {
+    const nameOf = (id: UniqueIdentifier) =>
+      predictions.find((p) => p.teamId === id)?.teamName ?? 'Time'
+    const positionOf = (id: UniqueIdentifier) =>
+      predictions.findIndex((p) => p.teamId === id) + 1
+
+    const announcements: Announcements = {
+      onDragStart: ({ active }) =>
+        `${nameOf(active.id)} selecionado na posição ${positionOf(active.id)}.`,
+      onDragOver: ({ active, over }) =>
+        over
+          ? `${nameOf(active.id)} sobre a posição ${positionOf(over.id)}.`
+          : undefined,
+      onDragEnd: ({ active, over }) =>
+        over
+          ? `${nameOf(active.id)} solto na posição ${positionOf(over.id)}.`
+          : `${nameOf(active.id)} solto.`,
+      onDragCancel: ({ active }) =>
+        `Movimento cancelado. ${nameOf(active.id)} voltou à posição ${positionOf(active.id)}.`,
+    }
+
+    return {
+      announcements,
+      screenReaderInstructions: {
+        draggable:
+          'Para pegar um time, pressione espaço ou enter. Use as setas para mover, espaço ou enter para soltar e Esc para cancelar.',
+      },
+    }
+  }, [predictions])
+
   const emptyStateByDeadlineExpired = () => {
     return userGroups.length <= 1 ? (
-      <div className="from-primary-700 to-white bg-gradient-to-br p-4 rounded-xl text-white mb-8">
-        <EmptyState
-          icon={DoorClosedLockedIcon}
-          title="Eita! Parece que você esqueceu de apostar..."
-          description="Todos os grupos em que você está cadastrado já encerraram suas apostas."
-        />
-      </div>
+      <BettingEmptyState
+        icon={DoorClosedLockedIcon}
+        tone="danger"
+        title="Eita! Parece que você esqueceu de apostar..."
+        description="Todos os grupos em que você está cadastrado já encerraram suas apostas."
+      />
     ) : (
-      <div className="from-primary-700 to-white bg-gradient-to-br p-4 rounded-xl text-white mb-8">
-        <EmptyState
-          icon={DoorClosedLockedIcon}
-          title="Chegou tarde demais ein..."
-          description="Esse grupo não está aceitando mais apostas."
-        />
-      </div>
+      <BettingEmptyState
+        icon={DoorClosedLockedIcon}
+        tone="danger"
+        title="Chegou tarde demais ein..."
+        description="Esse grupo não está aceitando mais apostas."
+      />
     )
   }
 
@@ -395,25 +507,67 @@ function BettingContent() {
   }
 
   return (
-    <div className="min-h-screen bg-[#1a1a1a] py-8">
-      <div className="container mx-auto max-w-5xl px-4 space-y-8">
-        {/* Header */}
-        <h1 className="mb-8 text-4xl font-bold text-gray-50 text-center">
-          Sua aposta para o Brasileirão{seasonLoading ? '' : ` ${seasonYear}`}
-        </h1>
+    <div className="min-h-screen bg-[#1a1a1a] pt-6 pb-10 sm:pt-10">
+      <div className="container mx-auto max-w-6xl space-y-6 px-3 sm:px-4">
+        <BettingHeader
+          seasonYear={seasonYear}
+          isSeasonLoading={seasonLoading}
+          status={bettingStatus}
+          deadline={deadline ?? betsCloseAt ?? null}
+          teamsCount={predictions.length}
+          targetLabel={targetLabel}
+        />
+
+        {/* Group Selection */}
+        {userGroups.length > 1 && (
+          <section
+            aria-label="Grupo da aposta"
+            className="grid gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-end"
+          >
+            <BetGroupSelectSimple
+              groups={userGroups}
+              onValueChange={handleSelectGroupId}
+              value={selectedGroupId ? selectedGroupId : undefined}
+              disabled={saveForAll || isLoadingBet}
+            />
+
+            <label
+              htmlFor="save-for-all"
+              className={`flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors ${
+                saveForAll
+                  ? 'border-primary-400/40 bg-primary-500/10'
+                  : 'border-white/10 bg-black/20 hover:border-white/20'
+              } ${isLoadingBet ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+            >
+              <Switch
+                id="save-for-all"
+                checked={saveForAll}
+                onCheckedChange={handleSelectSaveForAll}
+                disabled={isLoadingBet}
+                className="data-[state=checked]:bg-primary-500 data-[state=unchecked]:bg-white/20"
+              />
+              <span className="leading-tight">
+                <span className="block text-sm font-semibold text-white">
+                  Salvar em todos os grupos
+                </span>
+                <span className="block text-xs text-gray-400">
+                  Atualiza só os grupos ainda dentro do prazo
+                </span>
+              </span>
+            </label>
+          </section>
+        )}
 
         {/* Loading State */}
         {isLoadingBet && <LoadingState message="Carregando aposta..." />}
 
         {/* No team list yet for the season */}
         {!isLoadingBet && teamsUnavailable && !isExpired && (
-          <div className="from-primary-700 to-white bg-gradient-to-br p-4 rounded-xl text-white mb-8">
-            <EmptyState
-              icon={CalendarClock}
-              title="Os times da temporada ainda não foram definidos"
-              description={`Assim que a lista de times do Brasileirão ${seasonYear} for publicada, você poderá montar sua aposta.`}
-            />
-          </div>
+          <BettingEmptyState
+            icon={CalendarClock}
+            title="Os times da temporada ainda não foram definidos"
+            description={`Assim que a lista de times do Brasileirão ${seasonYear} for publicada, você poderá montar sua aposta.`}
+          />
         )}
 
         {!isLoadingBet &&
@@ -421,162 +575,122 @@ function BettingContent() {
           !(teamsUnavailable && !isExpired) &&
           emptyStateByDeadlineExpired()}
 
-        {/* Group Selection */}
-        {userGroups.length > 1 && (
-          <div className="w-full from-primary-900 via-primary-700 to-primary-50 bg-gradient-to-b p-4 rounded-lg space-y-4">
-            <BetGroupSelectSimple
-              groups={userGroups}
-              onValueChange={handleSelectGroupId}
-              value={selectedGroupId ? selectedGroupId : undefined}
-              disabled={saveForAll || isLoadingBet}
-            />
-            <Checkbox
-              id="allow-checkbox"
-              label="Quero salvar minha aposta para todos os grupos que participo. (Somente atualizará aqueles grupos em que está dentro do prazo de apostar)"
-              checked={saveForAll}
-              onChange={handleSelectSaveForAll}
-              disabled={isLoadingBet}
-            />
-          </div>
-        )}
-
-        {/* Predictions Table */}
+        {/* Predictions */}
         {!isLoadingBet && predictions.length > 0 && (
-          <div className="space-y-8">
+          <>
             {/* Team list warnings */}
             {!isExpired && isProvisionalList && teamListInfo && (
               <div
                 role="status"
-                className="rounded-lg border border-yellow-300/40 bg-yellow-300/10 p-4 text-sm text-yellow-100"
+                className="flex gap-3 rounded-2xl border border-yellow-300/30 bg-yellow-300/[0.07] p-4 text-sm text-yellow-100"
               >
-                ⚠️ <strong>Lista provisória de times.</strong> Os times do
-                Brasileirão {seasonYear} ainda não foram confirmados, então
-                estamos mostrando os times de {teamListInfo.sourceYear}. Times
-                promovidos e rebaixados podem mudar. Volte depois para revisar
-                sua aposta.
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-yellow-300" />
+                <p>
+                  <strong>Lista provisória de times.</strong> Os times do
+                  Brasileirão {seasonYear} ainda não foram confirmados, então
+                  estamos mostrando os times de {teamListInfo.sourceYear}. Times
+                  promovidos e rebaixados podem mudar. Volte depois para revisar
+                  sua aposta.
+                </p>
               </div>
             )}
 
             {!isExpired && betOutdated && (
               <div
                 role="status"
-                className="rounded-lg border border-primary-300/40 bg-primary-300/10 p-4 text-sm text-primary-50"
+                className="border-primary-300/30 bg-primary-300/[0.07] text-primary-50 flex gap-3 rounded-2xl border p-4 text-sm"
               >
-                🔄 <strong>A lista de times desta temporada mudou</strong> desde
-                a sua última aposta. Revise as posições e salve novamente.
+                <RefreshCw className="text-primary-300 mt-0.5 h-5 w-5 shrink-0" />
+                <p>
+                  <strong>A lista de times desta temporada mudou</strong> desde
+                  a sua última aposta. Revise as posições e salve novamente.
+                </p>
               </div>
             )}
 
-            <p className="text-lg text-gray-300">
-              Arraste os times para ordenar como você acha que vão terminar
-            </p>
-
-            {/* Instructions */}
-            <div className="my-4 rounded-lg from-primary-600 to-primary-700 bg-gradient-to-r p-4 text-center">
-              <p className="text-sm text-white">
-                💡 <strong>Dica:</strong> Clique e arraste o ícone de linhas
-                (☰) para reordenar os times ou use os botões de setas
-              </p>
-            </div>
-
-            {/* Drag & Drop Table */}
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragEnd={handleDragEnd}
-            >
-              <div className="card mb-6 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full">
-                    <thead className="from-primary-600 to-primary-700 bg-gradient-to-r text-white">
-                      <tr>
-                        <th className="px-3 py-4 text-center text-sm font-semibold">
-                          <svg
-                            className="mx-auto h-5 w-5"
-                            fill="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path d="M9 2h6v2H9V2zm0 4h6v2H9V6zm0 4h6v2H9v-2zm0 4h6v2H9v-2zm0 4h6v2H9v-2z" />
-                          </svg>
-                        </th>
-                        <th className="px-0 md:px-2 py-4 text-left text-sm font-semibold">
-                          <p className="hidden md:block">Posição</p>
-                        </th>
-                        <th className="px-2 md:px-6 py-4 text-left text-sm font-semibold">
-                          Time
-                        </th>
-                        <th className="px-6 py-4 text-center md:text-right text-sm font-semibold">
-                          Mover
-                        </th>
-                      </tr>
-                    </thead>
-                    <SortableContext
-                      items={predictions.map((p) => p.teamId)}
-                      strategy={verticalListSortingStrategy}
+            <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
+              <section
+                aria-labelledby="ranking-title"
+                className="rounded-3xl border border-white/10 bg-[#141414] p-3 shadow-xl sm:p-5"
+              >
+                <div className="mb-4 flex flex-col gap-3 px-1 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <h2
+                      id="ranking-title"
+                      className="text-lg font-bold text-white sm:text-xl"
                     >
-                      <tbody className="divide-y divide-gray-200">
-                        {predictions.map((pred, index) => (
+                      Sua classificação
+                    </h2>
+                    <p className="mt-1 flex items-center gap-1.5 text-xs text-gray-400 sm:text-sm">
+                      {isExpired ? (
+                        'Visualização da sua aposta'
+                      ) : (
+                        <>
+                          Arraste pela alça
+                          <GripVertical className="text-primary-300 h-4 w-4" />
+                          ou use as setas
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <ZoneLegend />
+                </div>
+
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  modifiers={[restrictToVerticalAxis]}
+                  onDragEnd={handleDragEnd}
+                  accessibility={dndAccessibility}
+                >
+                  <SortableContext
+                    items={predictions.map((p) => p.teamId)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <ol className="space-y-1.5" aria-label="Times ordenados">
+                      {predictions.map((pred, index) => {
+                        const savedPosition = savedPositionByTeam.get(
+                          pred.teamName
+                        )
+                        return (
                           <SortableTableRow
                             key={pred.teamId}
                             pred={pred}
                             index={index}
+                            total={predictions.length}
                             disabled={isExpired}
-                            getPositionColor={() => ''}
                             moveTeam={moveTeam}
-                            predictionsLength={predictions.length}
+                            delta={
+                              hasSavedBet && savedPosition !== undefined
+                                ? savedPosition - pred.position
+                                : null
+                            }
                           />
-                        ))}
-                      </tbody>
-                    </SortableContext>
-                  </table>
-                </div>
-              </div>
-            </DndContext>
+                        )
+                      })}
+                    </ol>
+                  </SortableContext>
+                </DndContext>
+              </section>
 
-            {/* Submit Button */}
-            <div className="text-center">
-              <button
-                onClick={handleSubmit}
-                disabled={!hasChanges || isSaving || isExpired}
-                className="w-full md:w-fit btn-primary relative px-12 py-4 text-lg hover:cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isSaving ? (
-                  <span className="flex items-center justify-center">
-                    <svg
-                      className="mr-3 -ml-1 h-5 w-5 animate-spin text-white"
-                      xmlns="http://www.w3.org/2000/svg"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                    >
-                      <circle
-                        className="opacity-25"
-                        cx="12"
-                        cy="12"
-                        r="10"
-                        stroke="currentColor"
-                        strokeWidth="4"
-                      ></circle>
-                      <path
-                        className="opacity-75"
-                        fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                      ></path>
-                    </svg>
-                    Salvando...
-                  </span>
-                ) : (
-                  <span>
-                    {isExpired ? 'Apostas Encerradas' : 'Salvar Aposta'}
-                  </span>
-                )}
-              </button>
-
-              {/* Deadline Info */}
-              <p className="mt-4 text-sm text-gray-200/90">
-                {deadlineMessage()}
-              </p>
+              <aside className="lg:sticky lg:top-24">
+                <PredictionSummary predictions={predictions} />
+              </aside>
             </div>
-          </div>
+
+            <SaveBar
+              hasChanges={hasChanges}
+              changedCount={changedCount}
+              hasSavedBet={hasSavedBet}
+              isSaving={isSaving}
+              isExpired={isExpired}
+              canReset={canReset}
+              targetLabel={targetLabel}
+              deadlineMessage={deadlineMessage()}
+              onSave={handleSubmit}
+              onReset={resetChanges}
+            />
+          </>
         )}
       </div>
     </div>

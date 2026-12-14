@@ -1,125 +1,167 @@
 'use client'
 
+import TeamCrest from '@/components/betting/TeamCrest'
+import { getBetZone } from '@/components/betting/zones'
+import { cn } from '@/lib/utils'
 import { TeamPrediction } from '@/types'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Menu } from 'lucide-react'
-import Image from 'next/image'
-import { useState } from 'react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  GripVertical,
+  Lock,
+} from 'lucide-react'
+import { memo } from 'react'
 
-export default function SortableTableRow({
-  pred,
-  index,
-  disabled,
-  getPositionColor,
-  moveTeam,
-  predictionsLength,
-}: {
+interface SortableTableRowProps {
   pred: TeamPrediction
   index: number
+  total: number
   disabled: boolean
-  getPositionColor: (position: number) => string
   moveTeam: (index: number, direction: 'up' | 'down') => void
-  predictionsLength: number
-}) {
-  const [imgSrc, setImgSrc] = useState(pred.shieldUrl)
+  /** Positions gained (+) or lost (-) compared to the saved bet; null hides it. */
+  delta?: number | null
+}
+
+function SortableTableRow({
+  pred,
+  index,
+  total,
+  disabled,
+  moveTeam,
+  delta = null,
+}: SortableTableRowProps) {
   const {
     attributes,
     listeners,
     setNodeRef,
+    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: pred.teamId })
+  } = useSortable({ id: pred.teamId, disabled })
+
+  const zone = getBetZone(pred.position, total)
 
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.5 : 1,
-    cursor: isDragging ? 'grabbing' : 'grab',
+    zIndex: isDragging ? 20 : undefined,
   }
 
   return (
-    <tr
+    <li
       ref={setNodeRef}
       style={style}
-      className={`transition-all duration-200 hover:shadow-md ${getPositionColor(pred.position)} ${
-        isDragging ? 'ring-primary-500 shadow-2xl ring-2' : ''
-      }`}
+      className={cn(
+        'relative flex items-center gap-2 rounded-xl border py-2 pr-2 pl-2.5 transition-[background-color,border-color,box-shadow] duration-200 sm:gap-3 sm:pr-3 sm:pl-3',
+        zone.row,
+        !disabled && 'hover:border-primary-400/40',
+        isDragging &&
+          'ring-primary-400 scale-[1.01] bg-[#132324] shadow-2xl ring-2'
+      )}
     >
-      {/* Drag Handle */}
-      <td className="px-3 py-4">
-        <div
+      {/* Zone accent */}
+      <span
+        aria-hidden
+        className={cn('absolute inset-y-2 left-0 w-1 rounded-r-full', zone.bar)}
+      />
+
+      {/* Drag handle (only the handle drags, so the page still scrolls on touch) */}
+      {disabled ? (
+        <span
+          className="grid h-10 w-7 shrink-0 place-items-center text-gray-600"
+          aria-hidden
+        >
+          <Lock className="h-4 w-4" />
+        </span>
+      ) : (
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
           {...attributes}
           {...listeners}
-          className="flex cursor-grab items-center justify-center text-gray-400 hover:text-gray-600 active:cursor-grabbing"
+          aria-label={`Arrastar ${pred.teamName}, posição ${pred.position}`}
           title="Arraste para reordenar"
+          className="hover:text-primary-300 grid h-10 w-7 shrink-0 cursor-grab touch-none place-items-center rounded-lg text-gray-500 transition-colors hover:bg-white/5 active:cursor-grabbing sm:w-8"
         >
-          <Menu className="h-6 w-6 rounded-lg" />
-        </div>
-      </td>
+          <GripVertical className="h-5 w-5" />
+        </button>
+      )}
 
       {/* Position */}
-      <td className="px-0 md:px-6 py-4">
-        <div className="flex items-center text-center">
-          <span className="w-8 text-2xl font-bold text-gray-700">
-            {pred.position}
-          </span>
-        </div>
-      </td>
+      <span
+        className={cn(
+          'grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-black tabular-nums sm:h-10 sm:w-10 sm:text-base',
+          zone.badge
+        )}
+      >
+        {pred.position}
+      </span>
 
-      {/* Team Name and Logo */}
-      <td className="px-2 md:px-6 py-4">
-        <div className="flex items-center">
-          {imgSrc && (
-            <Image
-              src={imgSrc}
-              alt={pred.teamName}
-              width={32}
-              height={32}
-              className="mr-3 object-contain"
-              onError={() => setImgSrc(undefined)}
-            />
+      {/* Team */}
+      <TeamCrest src={pred.shieldUrl} name={pred.teamName} size={30} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-white sm:text-base">
+          {pred.teamName}
+        </p>
+        <p className="hidden text-[11px] font-medium tracking-wider text-gray-500 uppercase sm:block">
+          {zone.label}
+        </p>
+      </div>
+
+      {/* Movement vs saved bet */}
+      {delta !== null && delta !== 0 && (
+        <span
+          className={cn(
+            'inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-bold tabular-nums',
+            delta > 0
+              ? 'bg-primary-400/15 text-primary-200'
+              : 'bg-red-500/15 text-red-300'
           )}
-          <span className="text-lg font-semibold text-gray-900">
-            {pred.teamName}
-          </span>
-        </div>
-      </td>
+          title={
+            delta > 0
+              ? `Subiu ${delta} posição(ões) desde a última aposta salva`
+              : `Desceu ${Math.abs(delta)} posição(ões) desde a última aposta salva`
+          }
+        >
+          {delta > 0 ? (
+            <ArrowUp className="h-3 w-3" />
+          ) : (
+            <ArrowDown className="h-3 w-3" />
+          )}
+          {Math.abs(delta)}
+        </span>
+      )}
 
-      {/* Move Buttons (kept as alternative to drag) */}
-      <td className="px-6 py-4">
-        <div className="flex justify-end gap-2">
+      {/* Move buttons (alternative to dragging) */}
+      {!disabled && (
+        <div className="flex shrink-0 gap-1">
           <button
+            type="button"
             onClick={() => moveTeam(index, 'up')}
-            disabled={index === 0 || disabled}
-            className="bg-primary-600 hover:bg-primary-700 rounded-lg p-2 text-white shadow-sm transition-all duration-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-30"
-            title="Mover para cima"
+            disabled={index === 0}
+            aria-label={`Mover ${pred.teamName} para cima`}
+            className="hover:bg-primary-600 hover:border-primary-500 grid h-9 w-9 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-8 sm:w-8"
           >
-            <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-              <path
-                fillRule="evenodd"
-                d="M14.707 12.707a1 1 0 01-1.414 0L10 9.414l-3.293 3.293a1 1 0 01-1.414-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 010 1.414z"
-                clipRule="evenodd"
-              />
-            </svg>
+            <ChevronUp className="h-4 w-4" />
           </button>
           <button
+            type="button"
             onClick={() => moveTeam(index, 'down')}
-            disabled={index === predictionsLength - 1 || disabled}
-            className="bg-primary-600 hover:bg-primary-700 rounded-lg p-2 text-white shadow-sm transition-all duration-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-30"
-            title="Mover para baixo"
+            disabled={index === total - 1}
+            aria-label={`Mover ${pred.teamName} para baixo`}
+            className="hover:bg-primary-600 hover:border-primary-500 grid h-9 w-9 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-8 sm:w-8"
           >
-            <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 20 20">
-              <path
-                fillRule="evenodd"
-                d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
-                clipRule="evenodd"
-              />
-            </svg>
+            <ChevronDown className="h-4 w-4" />
           </button>
         </div>
-      </td>
-    </tr>
+      )}
+    </li>
   )
 }
+
+export default memo(SortableTableRow)
