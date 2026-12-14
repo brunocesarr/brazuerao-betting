@@ -1,11 +1,31 @@
 'use client'
 
-import { Button } from '@/components/shared/Button'
+import {
+  getGroupSeasonStatus,
+  STATUS_TONE_CLASSES,
+} from '@/components/user/groups/group-status'
+import GroupRulesPreview from '@/components/user/groups/GroupRulesPreview'
 import { DefaultValues, RequestStatusEnum } from '@/constants/constants'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
+import { cn } from '@/lib/utils'
 import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
+import {
+  Check,
+  Crown,
+  Loader2,
+  Lock,
+  Pencil,
+  ShieldCheck,
+  ShieldMinus,
+  ShieldPlus,
+  Trash2,
+  Trophy,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import CreateGroupModal from './CreateGroupModal'
 
@@ -24,11 +44,8 @@ interface MyGroupRequestTableProps {
   ) => void
   /** Receives the updated group after its bets are closed or finalized. */
   onGroupChange?: (group: UserBetGroup) => void
-}
-
-interface StatusInfo {
-  label: string
-  className: string
+  /** Closes the management panel. */
+  onClose?: () => void
 }
 
 type MemberActionType = 'approve' | 'reject' | 'remove' | 'toggle-admin'
@@ -43,18 +60,21 @@ interface PendingAction {
 // CONSTANTS
 // ============================================================================
 
-const STATUS_MAP: Record<RequestStatusEnum, StatusInfo> = {
+const STATUS_MAP: Record<
+  RequestStatusEnum,
+  { label: string; className: string }
+> = {
   [RequestStatusEnum.approved]: {
     label: 'Aprovado',
-    className: 'bg-green-100 text-green-800',
+    className: 'border-primary-400/30 bg-primary-400/10 text-primary-100',
   },
   [RequestStatusEnum.rejected]: {
     label: 'Rejeitado',
-    className: 'bg-red-100 text-red-800',
+    className: 'border-red-400/30 bg-red-500/10 text-red-200',
   },
   [RequestStatusEnum.pending]: {
     label: 'Pendente',
-    className: 'bg-yellow-100 text-yellow-800',
+    className: 'border-yellow-300/40 bg-yellow-300/10 text-yellow-100',
   },
 }
 
@@ -68,58 +88,23 @@ const DATE_TIME_FORMAT: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 }
 
-function Spinner({ className = 'h-4 w-4' }: { className?: string }) {
-  return (
-    <svg
-      className={`${className} animate-spin`}
-      xmlns="http://www.w3.org/2000/svg"
-      fill="none"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <circle
-        className="opacity-25"
-        cx="12"
-        cy="12"
-        r="10"
-        stroke="currentColor"
-        strokeWidth="4"
-      />
-      <path
-        className="opacity-75"
-        fill="currentColor"
-        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-      />
-    </svg>
-  )
-}
+const btnBase =
+  'inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40'
+const btnPrimary = `${btnBase} bg-primary-600 text-white hover:bg-primary-700`
+const btnDanger = `${btnBase} border border-red-500/30 bg-red-500/10 text-red-200 hover:bg-red-500/20`
+const btnGhost = `${btnBase} border border-white/10 bg-white/5 text-gray-200 hover:bg-white/10`
 
 /** Spinner + progress label, shown inside the button being processed. */
 function InProgress({ label }: { label: string }) {
   return (
-    <span className="flex items-center gap-1" role="status" aria-live="polite">
-      <Spinner />
+    <span
+      className="flex items-center gap-1.5"
+      role="status"
+      aria-live="polite"
+    >
+      <Loader2 className="h-3.5 w-3.5 animate-spin" />
       {label}
     </span>
-  )
-}
-
-function LockIcon() {
-  return (
-    <svg
-      className="mr-1 h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-      />
-    </svg>
   )
 }
 
@@ -131,6 +116,7 @@ export default function MyGroupRequestTable({
   userBetGroup,
   onUpdateGroupInfo,
   onGroupChange,
+  onClose,
 }: MyGroupRequestTableProps) {
   const { confirm } = useConfirmDialog()
   const {
@@ -143,7 +129,7 @@ export default function MyGroupRequestTable({
   const { year: seasonYear, season } = useSeason()
 
   const [requests, setRequests] = useState<CurrentRequestBetGroup[]>([])
-  /** First load only; later refreshes keep the table on screen. */
+  /** First load only; later refreshes keep the list on screen. */
   const [isLoading, setIsLoading] = useState(true)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [isClosingBets, setIsClosingBets] = useState(false)
@@ -157,10 +143,6 @@ export default function MyGroupRequestTable({
   // DATA
   // ============================================================================
 
-  /**
-   * Fetch current requests for the group. `silent` refreshes the list
-   * without swapping the table for the loading screen.
-   */
   const fetchCurrentRequests = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
       if (!userBetGroup?.groupId) return
@@ -180,11 +162,6 @@ export default function MyGroupRequestTable({
     [userBetGroup?.groupId, getCurrentRequests]
   )
 
-  /**
-   * Runs a membership change showing progress on the clicked button, then
-   * refreshes the list in place. The state update happens immediately
-   * (not inside a transition), so the spinner renders right away.
-   */
   const runMemberAction = async (
     request: CurrentRequestBetGroup,
     type: MemberActionType,
@@ -208,9 +185,6 @@ export default function MyGroupRequestTable({
   // HANDLERS
   // ============================================================================
 
-  /**
-   * Handle approve request
-   */
   const handleApprove = async (request: CurrentRequestBetGroup) => {
     const approved = await confirm({
       title: 'Aprovar Solicitação',
@@ -233,9 +207,6 @@ export default function MyGroupRequestTable({
     )
   }
 
-  /**
-   * Handle reject request
-   */
   const handleReject = async (request: CurrentRequestBetGroup) => {
     const rejected = await confirm({
       title: 'Rejeitar Solicitação',
@@ -258,9 +229,6 @@ export default function MyGroupRequestTable({
     )
   }
 
-  /**
-   * Handle remove participant
-   */
   const handleRemove = async (request: CurrentRequestBetGroup) => {
     const removed = await confirm({
       title: 'Remover Participante',
@@ -283,9 +251,6 @@ export default function MyGroupRequestTable({
     )
   }
 
-  /**
-   * Promote a member to admin or demote an admin (owner only)
-   */
   const handleToggleAdmin = async (request: CurrentRequestBetGroup) => {
     const makeAdmin = !isManager(request)
 
@@ -306,9 +271,6 @@ export default function MyGroupRequestTable({
     )
   }
 
-  /**
-   * Close the group's bets for the active season now
-   */
   const handleCloseBets = async () => {
     const confirmed = await confirm({
       title: 'Encerrar Apostas',
@@ -331,10 +293,6 @@ export default function MyGroupRequestTable({
     }
   }
 
-  /**
-   * Finalize the group's season: freeze the current ranking as the final
-   * ranking of the year. Asks again when the league is not over yet.
-   */
   const handleFinalizeSeason = async () => {
     const confirmed = await confirm({
       title: `Finalizar bolão ${seasonYear}`,
@@ -381,21 +339,18 @@ export default function MyGroupRequestTable({
   // UTILITY FUNCTIONS
   // ============================================================================
 
-  const formatDate = (date: Date) => {
-    return new Intl.DateTimeFormat('pt-BR', {
+  const formatDate = (date: Date) =>
+    new Intl.DateTimeFormat('pt-BR', {
       day: '2-digit',
-      month: 'long',
+      month: 'short',
       year: 'numeric',
     }).format(new Date(date))
-  }
 
-  const isRequestApproved = (request: CurrentRequestBetGroup) => {
-    return request.requestStatusId === DefaultValues.approvedRequestStatus?.id
-  }
+  const isRequestApproved = (request: CurrentRequestBetGroup) =>
+    request.requestStatusId === DefaultValues.approvedRequestStatus?.id
 
-  const isRequestPending = (request: CurrentRequestBetGroup) => {
-    return request.requestStatusId === DefaultValues.pendingRequestStatus?.id
-  }
+  const isRequestPending = (request: CurrentRequestBetGroup) =>
+    request.requestStatusId === DefaultValues.pendingRequestStatus?.id
 
   const isManager = (request: CurrentRequestBetGroup) =>
     MANAGER_ROLES.includes((request.role ?? '').toUpperCase())
@@ -403,11 +358,9 @@ export default function MyGroupRequestTable({
   const isViewer = (request: CurrentRequestBetGroup) =>
     request.userId === viewerId
 
-  /** True while `type` runs on this member. */
   const isRunning = (request: CurrentRequestBetGroup, type: MemberActionType) =>
     pendingAction?.userId === request.userId && pendingAction.type === type
 
-  /** True while any action runs on this member (row feedback). */
   const isRowBusy = (request: CurrentRequestBetGroup) =>
     pendingAction?.userId === request.userId
 
@@ -427,22 +380,23 @@ export default function MyGroupRequestTable({
     (request.role ?? '').toUpperCase() !== 'ROOT'
 
   const getStatusBadge = (request: CurrentRequestBetGroup) => {
-    if (isViewer(request)) {
-      return <span className="text-sm text-gray-400">—</span>
-    }
+    if (isViewer(request)) return null
 
     const statusInfo = STATUS_MAP[
       request.requestStatusDescription as RequestStatusEnum
     ] || {
       label: request.requestStatusDescription,
-      className: 'bg-gray-100 text-gray-800',
+      className: 'border-white/15 bg-white/5 text-gray-300',
     }
 
     return (
       <span
-        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${statusInfo.className}`}
+        className={cn(
+          'inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase',
+          statusInfo.className
+        )}
       >
-        {statusInfo.label?.toUpperCase()}
+        {statusInfo.label}
       </span>
     )
   }
@@ -450,14 +404,16 @@ export default function MyGroupRequestTable({
   const getRoleBadge = (request: CurrentRequestBetGroup) => {
     if (request.isCreator) {
       return (
-        <span className="rounded bg-primary-600 px-2 py-0.5 text-xs font-medium text-white">
+        <span className="from-yellow-300 to-yellow-600 text-primary-900 inline-flex items-center gap-1 rounded-full bg-gradient-to-r px-2 py-0.5 text-[10px] font-bold">
+          <Crown className="h-3 w-3" />
           Criador
         </span>
       )
     }
     if (isManager(request) && isRequestApproved(request)) {
       return (
-        <span className="rounded bg-primary-300 px-2 py-0.5 text-xs font-medium text-white">
+        <span className="bg-primary-500/20 text-primary-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold">
+          <ShieldCheck className="h-3 w-3" />
           Admin
         </span>
       )
@@ -469,9 +425,6 @@ export default function MyGroupRequestTable({
   // EFFECTS
   // ============================================================================
 
-  /**
-   * Fetch requests when group changes
-   */
   useEffect(() => {
     if (userBetGroup?.groupId) {
       fetchCurrentRequests()
@@ -482,7 +435,15 @@ export default function MyGroupRequestTable({
   // COMPUTED VALUES
   // ============================================================================
 
-  const pendingRequests = requests.filter(isRequestPending)
+  const byName = (a: CurrentRequestBetGroup, b: CurrentRequestBetGroup) =>
+    (a.username || '').localeCompare(b.username || '')
+  const pendingRequests = requests.filter(isRequestPending).sort(byName)
+  const members = requests.filter((r) => !isRequestPending(r)).sort(byName)
+  const approvedCount = requests.filter(isRequestApproved).length
+  const adminCount = requests.filter(
+    (r) => isRequestApproved(r) && (isManager(r) || r.isCreator)
+  ).length
+
   const deadline = new Date(userBetGroup.deadlineAt)
   const isDeadlinePassed = deadline.getTime() <= Date.now()
   const seasonClosedAt = userBetGroup.seasonClosedAt
@@ -495,6 +456,9 @@ export default function MyGroupRequestTable({
   const canFinalize = isSeasonActive && !isFinalized
   const canCloseBets = isSeasonActive && !isFinalized && !isDeadlinePassed
   const isBusy = pendingAction !== null || isClosingBets || isFinalizing
+
+  const status = getGroupSeasonStatus(userBetGroup, season?.status, seasonYear)
+  const tone = STATUS_TONE_CLASSES[status.tone]
 
   const betsStatusMessage = () => {
     if (seasonClosedAt) {
@@ -513,25 +477,167 @@ export default function MyGroupRequestTable({
   }
 
   // ============================================================================
-  // RENDER - HEADER (always visible, also when there are no requests)
+  // RENDER
   // ============================================================================
 
-  const renderHeader = () => (
-    <div>
-      <div className="flex flex-col justify-between gap-2 md:flex-row">
-        <div>
-          <h2 className="text-lg font-semibold text-gray-900">
-            Grupo: {userBetGroup.name.toUpperCase()}
-          </h2>
-          <p className="text-xs font-thin text-gray-900">
-            {betsStatusMessage()}
-          </p>
+  const renderMember = (request: CurrentRequestBetGroup) => (
+    <li
+      key={`${request.userId}-${request.groupId}`}
+      aria-busy={isRowBusy(request)}
+      className={cn(
+        'flex flex-col gap-3 rounded-2xl border border-white/10 bg-black/20 p-3 transition-opacity sm:flex-row sm:items-center sm:justify-between sm:p-4',
+        isRowBusy(request) && 'opacity-60'
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="bg-primary-600/30 text-primary-100 grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-bold uppercase">
+          {request.username?.charAt(0)}
+        </span>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="truncate text-sm font-semibold text-white">
+              {request.username}
+              {isViewer(request) && (
+                <span className="ml-1 text-xs font-normal text-gray-500">
+                  (você)
+                </span>
+              )}
+            </p>
+            {getRoleBadge(request)}
+            {getStatusBadge(request)}
+          </div>
+          <p className="truncate text-xs text-gray-400">{request.email}</p>
+          {isRequestPending(request) && (
+            <p className="text-[11px] text-gray-500">
+              Pediu em {formatDate(request.createdAt)}
+            </p>
+          )}
         </div>
-        <div className="flex flex-col gap-2 md:flex-row md:items-start">
-          <Button
-            className="text-xs font-medium"
+      </div>
+
+      <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
+        {isRequestPending(request) ? (
+          <>
+            <button
+              type="button"
+              className={cn(btnPrimary, 'flex-1 sm:flex-none')}
+              onClick={() => handleApprove(request)}
+              disabled={isBusy}
+            >
+              {isRunning(request, 'approve') ? (
+                <InProgress label="Aprovando..." />
+              ) : (
+                <>
+                  <Check className="h-4 w-4" />
+                  Aprovar
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              className={cn(btnDanger, 'flex-1 sm:flex-none')}
+              onClick={() => handleReject(request)}
+              disabled={isBusy}
+            >
+              {isRunning(request, 'reject') ? (
+                <InProgress label="Rejeitando..." />
+              ) : (
+                <>
+                  <X className="h-4 w-4" />
+                  Rejeitar
+                </>
+              )}
+            </button>
+          </>
+        ) : (
+          <>
+            {canToggleAdmin(request) && (
+              <button
+                type="button"
+                className={cn(btnGhost, 'flex-1 sm:flex-none')}
+                onClick={() => handleToggleAdmin(request)}
+                disabled={isBusy}
+              >
+                {isRunning(request, 'toggle-admin') ? (
+                  <InProgress
+                    label={
+                      isManager(request)
+                        ? 'Removendo admin...'
+                        : 'Promovendo...'
+                    }
+                  />
+                ) : isManager(request) ? (
+                  <>
+                    <ShieldMinus className="h-4 w-4" />
+                    Remover admin
+                  </>
+                ) : (
+                  <>
+                    <ShieldPlus className="h-4 w-4" />
+                    Tornar admin
+                  </>
+                )}
+              </button>
+            )}
+            {canRemove(request) && (
+              <button
+                type="button"
+                className={cn(btnDanger, 'flex-1 sm:flex-none')}
+                onClick={() => handleRemove(request)}
+                disabled={isBusy}
+              >
+                {isRunning(request, 'remove') ? (
+                  <InProgress label="Removendo..." />
+                ) : (
+                  <>
+                    <Trash2 className="h-4 w-4" />
+                    Remover
+                  </>
+                )}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </li>
+  )
+
+  return (
+    <div className="space-y-6">
+      <CreateGroupModal
+        rules={[]}
+        isOpen={isOpenEditModal}
+        mode="edit"
+        onClose={() => setIsOpenEditModal(false)}
+        existingGroup={userBetGroup}
+        onSubmit={onUpdateGroupInfo}
+      />
+
+      {/* Header */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
+          <p className="text-primary-300 text-[11px] font-semibold tracking-[0.2em] uppercase">
+            Gerenciar grupo · Temporada {seasonYear}
+          </p>
+          <h2 className="mt-1 truncate text-2xl font-black text-white">
+            {userBetGroup.name}
+          </h2>
+          <span
+            className={cn(
+              'mt-2 inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium',
+              tone.chip
+            )}
+          >
+            <span className={cn('h-1.5 w-1.5 rounded-full', tone.dot)} />
+            {status.label}
+          </span>
+          <p className="mt-2 text-xs text-gray-400">{betsStatusMessage()}</p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
             type="button"
-            variant="primary"
+            className={cn(btnPrimary, 'flex-1 sm:flex-none')}
             onClick={handleFinalizeSeason}
             disabled={!canFinalize || isBusy}
             title={
@@ -542,16 +648,18 @@ export default function MyGroupRequestTable({
           >
             {isFinalizing ? (
               <InProgress label="Finalizando..." />
-            ) : isFinalized ? (
-              `🏆 Bolão ${seasonYear} finalizado`
             ) : (
-              `🏆 Finalizar bolão ${seasonYear}`
+              <>
+                <Trophy className="h-4 w-4" />
+                {isFinalized
+                  ? `Bolão ${seasonYear} finalizado`
+                  : `Finalizar bolão ${seasonYear}`}
+              </>
             )}
-          </Button>
-          <Button
-            className="text-xs font-medium"
+          </button>
+          <button
             type="button"
-            variant="danger"
+            className={cn(btnDanger, 'flex-1 sm:flex-none')}
             onClick={handleCloseBets}
             disabled={!canCloseBets || isBusy}
             title={
@@ -562,331 +670,130 @@ export default function MyGroupRequestTable({
           >
             {isClosingBets ? (
               <InProgress label="Encerrando..." />
-            ) : canCloseBets ? (
-              'Encerrar apostas'
             ) : (
               <>
-                <LockIcon />
-                Apostas encerradas
+                <Lock className="h-4 w-4" />
+                {canCloseBets ? 'Encerrar apostas' : 'Apostas encerradas'}
               </>
             )}
-          </Button>
-          <Button
-            className="text-xs font-medium"
+          </button>
+          <button
             type="button"
-            variant="primary"
+            className={cn(btnGhost, 'flex-1 sm:flex-none')}
             onClick={() => setIsOpenEditModal(true)}
             disabled={isBusy}
           >
+            <Pencil className="h-4 w-4" />
             Editar
-          </Button>
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              className={btnGhost}
+              onClick={onClose}
+              aria-label="Fechar painel de gestão"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 
       {seasonClosedAt && (
-        <div className="mt-3 rounded-md bg-green-50 p-3 text-sm text-green-800">
-          🏆 O ranking final de {seasonYear} deste grupo está salvo e pode ser
-          consultado no ranking e no histórico do grupo, selecionando a
-          temporada {seasonYear}.
-        </div>
-      )}
-
-      <p className="mt-2 text-sm font-thin text-gray-600">
-        Aceite ou rejeite participantes para o seu grupo. Você pode também
-        remover, caso precise.
-        {viewerIsOwner &&
-          ' Como criador, você também pode promover participantes a administradores.'}
-      </p>
-      {pendingRequests.length > 0 && (
-        <p className="mt-2 text-sm text-yellow-600">
-          {pendingRequests.length} solicitação(ões) pendente(s)
-        </p>
-      )}
-    </div>
-  )
-
-  const editModal = (
-    <CreateGroupModal
-      rules={[]}
-      isOpen={isOpenEditModal}
-      mode="edit"
-      onClose={() => setIsOpenEditModal(false)}
-      existingGroup={userBetGroup}
-      onSubmit={onUpdateGroupInfo}
-    />
-  )
-
-  // ============================================================================
-  // RENDER - LOADING STATE
-  // ============================================================================
-
-  if (isLoading) {
-    return (
-      <div className="rounded-lg bg-white p-8 shadow">
-        <div className="flex items-center justify-center">
-          <div className="flex flex-col items-center gap-3">
-            <Spinner className="h-10 w-10 text-primary-600" />
-            <p className="text-sm text-gray-600">Carregando solicitações...</p>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  // ============================================================================
-  // RENDER - EMPTY STATE
-  // ============================================================================
-
-  if (requests.length === 0) {
-    return (
-      <div className="space-y-6">
-        {editModal}
-        {renderHeader()}
-
-        <div className="rounded-lg bg-white p-8 text-center shadow">
-          <svg
-            className="mx-auto h-12 w-12 text-gray-400"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"
-            />
-          </svg>
-          <h3 className="mt-2 text-sm font-semibold text-gray-900">
-            Nenhuma Solicitação
-          </h3>
-          <p className="mt-1 text-sm text-gray-500">
-            Não há solicitações de entrada no grupo.
+        <div className="border-primary-400/30 bg-primary-500/10 text-primary-50 flex gap-3 rounded-2xl border p-4 text-sm">
+          <Trophy className="text-primary-300 mt-0.5 h-5 w-5 shrink-0" />
+          <p>
+            O ranking final de {seasonYear} deste grupo está salvo e pode ser
+            consultado no ranking e no histórico do grupo, selecionando a
+            temporada {seasonYear}.
           </p>
         </div>
+      )}
+
+      {/* Stats + rules of the season */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
+        <dl className="grid grid-cols-3 gap-2">
+          {[
+            { label: 'Membros', value: approvedCount, icon: Users },
+            { label: 'Admins', value: adminCount, icon: ShieldCheck },
+            {
+              label: 'Pedidos',
+              value: pendingRequests.length,
+              icon: UserPlus,
+            },
+          ].map(({ label, value, icon: Icon }) => (
+            <div
+              key={label}
+              className="rounded-2xl border border-white/10 bg-black/20 p-3"
+            >
+              <dt className="flex items-center gap-1 text-[10px] tracking-wider text-gray-400 uppercase">
+                <Icon className="text-primary-300 h-3.5 w-3.5" />
+                {label}
+              </dt>
+              <dd className="mt-1 text-xl font-black text-white tabular-nums">
+                {isLoading ? '…' : value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+
+        <GroupRulesPreview
+          groupId={userBetGroup.groupId}
+          seasonYear={seasonYear}
+        />
       </div>
-    )
-  }
 
-  // ============================================================================
-  // RENDER - TABLE
-  // ============================================================================
-
-  return (
-    <div className="space-y-6">
-      {editModal}
-      {renderHeader()}
-
-      {/* Table */}
-      <div className="overflow-hidden rounded-lg bg-white shadow">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Usuário
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Email
-                </th>
-                <th className="hidden px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 sm:table-cell">
-                  Data da Solicitação
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Ações
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200 bg-white">
-              {[...requests]
-                .sort((a, b) =>
-                  (a.username || '').localeCompare(b.username || '')
-                )
-                .map((request) => (
-                  <tr
-                    key={`${request.userId}-${request.groupId}`}
-                    aria-busy={isRowBusy(request)}
-                    className={`transition-colors hover:bg-gray-50 ${
-                      isRowBusy(request) ? 'bg-gray-50 opacity-70' : ''
-                    }`}
-                  >
-                    {/* User Info */}
-                    <td className="whitespace-nowrap px-6 py-4">
-                      <div className="flex items-center">
-                        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-gray-200">
-                          <span className="text-sm font-medium text-gray-600">
-                            {request.username?.charAt(0).toUpperCase()}
-                          </span>
-                        </div>
-                        <div className="ml-4">
-                          <div className="flex items-center gap-2">
-                            <div className="text-sm font-medium text-gray-900">
-                              {request.username}
-                              {isViewer(request) && (
-                                <span className="ml-1 text-xs text-gray-400">
-                                  (você)
-                                </span>
-                              )}
-                            </div>
-                            {getRoleBadge(request)}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Email */}
-                    <td className="whitespace-nowrap px-6 py-4">
-                      <div className="text-sm text-gray-900">
-                        {request.email}
-                      </div>
-                    </td>
-
-                    {/* Date */}
-                    <td className="hidden whitespace-nowrap px-6 py-4 sm:table-cell">
-                      {isRequestApproved(request) ? (
-                        <span className="text-sm text-gray-400">—</span>
-                      ) : (
-                        <div className="text-sm text-gray-900">
-                          {formatDate(request.createdAt)}
-                        </div>
-                      )}
-                    </td>
-
-                    {/* Status */}
-                    <td className="whitespace-nowrap px-6 py-4">
-                      {getStatusBadge(request)}
-                    </td>
-
-                    {/* Actions */}
-                    <td className="whitespace-nowrap px-6 py-4 text-right text-sm font-medium">
-                      {isRequestPending(request) ? (
-                        <div className="flex justify-end gap-2">
-                          <Button
-                            className="text-xs font-medium"
-                            type="button"
-                            variant="primary"
-                            onClick={() => handleApprove(request)}
-                            disabled={isBusy}
-                          >
-                            {isRunning(request, 'approve') ? (
-                              <InProgress label="Aprovando..." />
-                            ) : (
-                              <>
-                                <svg
-                                  className="mr-1 h-4 w-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M5 13l4 4L19 7"
-                                  />
-                                </svg>
-                                Aprovar
-                              </>
-                            )}
-                          </Button>
-                          <Button
-                            className="text-xs font-medium"
-                            type="button"
-                            variant="danger"
-                            onClick={() => handleReject(request)}
-                            disabled={isBusy}
-                          >
-                            {isRunning(request, 'reject') ? (
-                              <InProgress label="Rejeitando..." />
-                            ) : (
-                              <>
-                                <svg
-                                  className="mr-1 h-4 w-4"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  viewBox="0 0 24 24"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M6 18L18 6M6 6l12 12"
-                                  />
-                                </svg>
-                                Rejeitar
-                              </>
-                            )}
-                          </Button>
-                        </div>
-                      ) : canToggleAdmin(request) || canRemove(request) ? (
-                        <div className="flex justify-end gap-2">
-                          {canToggleAdmin(request) && (
-                            <Button
-                              className="text-xs font-medium"
-                              type="button"
-                              variant="primary"
-                              onClick={() => handleToggleAdmin(request)}
-                              disabled={isBusy}
-                            >
-                              {isRunning(request, 'toggle-admin') ? (
-                                <InProgress
-                                  label={
-                                    isManager(request)
-                                      ? 'Removendo admin...'
-                                      : 'Promovendo...'
-                                  }
-                                />
-                              ) : isManager(request) ? (
-                                'Remover admin'
-                              ) : (
-                                'Tornar admin'
-                              )}
-                            </Button>
-                          )}
-                          {canRemove(request) && (
-                            <Button
-                              className="text-xs font-medium"
-                              type="button"
-                              variant="danger"
-                              onClick={() => handleRemove(request)}
-                              disabled={isBusy}
-                            >
-                              {isRunning(request, 'remove') ? (
-                                <InProgress label="Removendo..." />
-                              ) : (
-                                <>
-                                  <svg
-                                    className="mr-1 h-4 w-4"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    viewBox="0 0 24 24"
-                                  >
-                                    <path
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      strokeWidth={2}
-                                      d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                                    />
-                                  </svg>
-                                  Remover
-                                </>
-                              )}
-                            </Button>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-gray-400">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
+      {/* Members */}
+      {isLoading ? (
+        <div className="space-y-2">
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              className="h-16 animate-pulse rounded-2xl bg-white/5"
+            />
+          ))}
         </div>
-      </div>
+      ) : requests.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-white/10 p-8 text-center">
+          <Users className="mx-auto h-10 w-10 text-gray-600" />
+          <h3 className="mt-2 text-sm font-semibold text-white">
+            Nenhuma solicitação
+          </h3>
+          <p className="mt-1 text-sm text-gray-400">
+            Compartilhe o nome do grupo para a galera pedir para entrar.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {pendingRequests.length > 0 && (
+            <div>
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-yellow-100">
+                <UserPlus className="h-4 w-4" />
+                Solicitações pendentes
+                <span className="rounded-full bg-yellow-300/15 px-2 py-0.5 text-[11px] tabular-nums">
+                  {pendingRequests.length}
+                </span>
+              </h3>
+              <ul className="space-y-2">{pendingRequests.map(renderMember)}</ul>
+            </div>
+          )}
+
+          {members.length > 0 && (
+            <div>
+              <h3 className="mb-1 flex items-center gap-2 text-sm font-bold text-white">
+                <Users className="text-primary-300 h-4 w-4" />
+                Participantes
+              </h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Aceite, rejeite ou remova participantes.
+                {viewerIsOwner &&
+                  ' Como criador, você também pode promover administradores.'}
+              </p>
+              <ul className="space-y-2">{members.map(renderMember)}</ul>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

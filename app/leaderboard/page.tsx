@@ -1,24 +1,40 @@
 'use client'
 
-import { BetGroupSelectSimple } from '@/components/betting/BetGroupSelect'
 import { EmptyState } from '@/components/leaderboard/EmptyState'
 import ExportGroupPDFDropdown from '@/components/leaderboard/ExportGroupPDFButton'
 import { GroupHistory } from '@/components/leaderboard/GroupHistory'
 import { InfoCard } from '@/components/leaderboard/InfoCard'
+import LeaderboardFilters from '@/components/leaderboard/LeaderboardFilters'
+import LeaderboardHero, {
+  type HeroStatus,
+} from '@/components/leaderboard/LeaderboardHero'
 import { LeaderboardTable } from '@/components/leaderboard/LeaderboardTable'
-import { PageHeader } from '@/components/leaderboard/PageHeader'
 import { PastSeasonBanner } from '@/components/leaderboard/PastSeasonBanner'
-import { SeasonSelector } from '@/components/leaderboard/SeasonSelector'
+import Podium from '@/components/leaderboard/Podium'
 import { SummaryCards } from '@/components/leaderboard/SummaryCards'
-import { Button } from '@/components/shared/Button'
 import { LoadingState } from '@/components/shared/LoadingState'
 import { LocalStorageKeysCache } from '@/constants/local-storage.constants'
 import { useLeaderboard } from '@/lib/contexts/LeaderboardContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import localStorageService from '@/services/local-storage.service'
-import { RefreshCcw } from 'lucide-react'
-import { useState } from 'react'
+import type { RuleBet } from '@/types/domain'
+import type { LeaderboardColumnRule } from '@/types/leaderboard.types'
+import { FileDown, Lock } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+
+const SEARCH_MIN_PLAYERS = 7
+
+const formatShortDateTime = (value: Date | string) =>
+  new Date(value).toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+
+const byPriority = (a: { priority?: number }, b: { priority?: number }) =>
+  (a.priority ?? 0) - (b.priority ?? 0)
 
 export default function LeaderboardPage() {
   const {
@@ -46,179 +62,234 @@ export default function LeaderboardPage() {
   )
   // Past seasons are history: always read-only, whatever the group deadline says.
   const isExpired = groupExpired || isPastSeason
-  const pastSeasonDeadline = seasons.find(
-    (s) => s.year === selectedSeason
-  )?.betsCloseAt
+  const seasonInfo = seasons.find((s) => s.year === selectedSeason)
+  const pastSeasonDeadline = seasonInfo?.betsCloseAt
+
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
+  const [query, setQuery] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
 
-  const toggleRow = (userId: string) => {
-    const newExpanded = new Set(expandedRows)
-    if (newExpanded.has(userId)) {
-      newExpanded.delete(userId)
-    } else {
-      newExpanded.add(userId)
-    }
-    setExpandedRows(newExpanded)
-  }
+  // A new group/season starts collapsed and unfiltered.
+  useEffect(() => {
+    setExpandedRows(new Set())
+    setQuery('')
+  }, [selectedGroup, selectedSeason])
 
-  const getRules = () => {
-    // Rules the group was scored with in the season being viewed.
-    if (seasonRules.length > 0) {
-      return [...seasonRules].sort((a, b) => a.priority - b.priority)
-    }
-    // Fallback (loading or unavailable): current rules, as before.
-    if (!username) return rules.filter((rule) => rule.isDefault)
-    const groupRules =
-      leaderboard
-        .find((details) => details.groupId === selectedGroup)
-        ?.score.map((ruleScore) => ruleScore.ruleId) ?? []
-    return rules.filter((rule) =>
-      groupRules.some((groupRule) => groupRule === rule.id)
-    )
+  const toggleRow = useCallback((userId: string) => {
+    setExpandedRows((prev) => {
+      const next = new Set(prev)
+      if (next.has(userId)) next.delete(userId)
+      else next.add(userId)
+      return next
+    })
+  }, [])
+
+  /** Rules the group was scored with in the season being viewed. */
+  const getColumns = (): LeaderboardColumnRule[] => {
+    if (seasonRules.length > 0) return [...seasonRules].sort(byPriority)
+
+    // Fallback (loading or unavailable): rules present in the scores.
+    const fromScores = (leaderboard[0]?.score ?? [])
+      .map((score) => getRuleByRuleId(score.ruleId))
+      .filter((rule): rule is RuleBet => !!rule)
+    if (fromScores.length > 0) return fromScores.sort(byPriority)
+
+    return rules.filter((rule) => rule.isDefault).sort(byPriority)
   }
+  const columns = getColumns()
+
+  const selectedGroupInfo = groups.find(
+    (group) => group.groupId === selectedGroup
+  )
+  const myEntry = username
+    ? leaderboard.find((entry) => entry.username === username)
+    : undefined
+  const leader = leaderboard[0]
+
+  const normalizedQuery = query.trim().toLowerCase()
+  const visibleEntries = normalizedQuery
+    ? leaderboard.filter((entry) =>
+        entry.username.toLowerCase().includes(normalizedQuery)
+      )
+    : leaderboard
+
+  const heroStatus: HeroStatus = isPastSeason
+    ? { tone: 'finished', label: `Temporada ${selectedSeason} · histórico` }
+    : selectedGroupInfo?.seasonClosedAt
+      ? { tone: 'finished', label: `Bolão ${selectedSeason} finalizado` }
+      : seasonInfo?.status === 'FINISHED'
+        ? { tone: 'finished', label: `Temporada ${selectedSeason} encerrada` }
+        : seasonInfo?.status === 'UPCOMING'
+          ? { tone: 'upcoming', label: 'Apostas ainda não abertas' }
+          : isExpired
+            ? { tone: 'live', label: 'Apostas encerradas · pontuação ao vivo' }
+            : {
+                tone: 'open',
+                label: deadline
+                  ? `Apostas abertas até ${formatShortDateTime(deadline)}`
+                  : 'Apostas abertas',
+              }
 
   const forceRefreshTable = async () => {
-    localStorageService.deleteItem(
-      `${LocalStorageKeysCache.GET_STANDINGS}_${selectedSeason}`
+    setRefreshing(true)
+    try {
+      localStorageService.deleteItem(
+        `${LocalStorageKeysCache.GET_STANDINGS}_${selectedSeason}`
+      )
+      await fetchLeaderboard()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const jumpToMe = () => {
+    if (!myEntry) return
+    setQuery('')
+    requestAnimationFrame(() =>
+      document
+        .getElementById(`lb-row-${myEntry.userId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     )
-    await fetchLeaderboard()
   }
 
   if (loading && groups.length === 0 && seasons.length === 0) {
-    return <LoadingState message="Carregando scores..." />
+    return <LoadingState message="Carregando ranking..." />
   }
 
+  const showContent = groups.length > 0
+
   return (
-    <div className="min-h-screen bg-[#1a1a1a]">
-      <div className="container mx-auto max-w-7xl px-4 py-8">
-        {seasons.length > 1 && (
-          <div className="mb-6 space-y-4">
-            <SeasonSelector
-              seasons={seasons}
-              value={selectedSeason}
-              onChange={onChangeSelectedSeason}
-            />
-            {isPastSeason && (
-              <PastSeasonBanner
-                year={selectedSeason}
-                activeYear={activeYear}
-                onBackToActive={() => onChangeSelectedSeason(activeYear)}
-              />
-            )}
+    <div className="min-h-screen bg-[#1a1a1a] pt-6 pb-16 sm:pt-10">
+      <div className="container mx-auto max-w-7xl space-y-6 px-3 sm:px-4">
+        <LeaderboardHero
+          title={selectedGroupInfo?.name ?? 'Ranking'}
+          season={selectedSeason}
+          status={heroStatus}
+          participants={leaderboard.length}
+          leader={leader}
+          myEntry={myEntry}
+          onJumpToMe={myEntry ? jumpToMe : undefined}
+          isLoading={loading}
+        />
+
+        <LeaderboardFilters
+          seasons={seasons}
+          season={selectedSeason}
+          onSeasonChange={onChangeSelectedSeason}
+          groups={groups}
+          groupId={selectedGroup}
+          onGroupChange={onChangeSelectedGroup}
+          query={query}
+          onQueryChange={setQuery}
+          showSearch={leaderboard.length >= SEARCH_MIN_PLAYERS}
+          canRefresh={!isPastSeason && !!selectedGroup}
+          refreshing={refreshing || loading}
+          onRefresh={forceRefreshTable}
+        />
+
+        {isPastSeason && (
+          <PastSeasonBanner
+            year={selectedSeason}
+            activeYear={activeYear}
+            onBackToActive={() => onChangeSelectedSeason(activeYear)}
+          />
+        )}
+
+        {!showContent ? (
+          !loading && <EmptyState pastSeason={isPastSeason} />
+        ) : loading ? (
+          <div className="space-y-4" aria-busy="true">
+            <div className="h-40 animate-pulse rounded-3xl bg-white/[0.04]" />
+            <div className="h-64 animate-pulse rounded-3xl bg-white/[0.04]" />
           </div>
-        )}
-
-        {loading && groups.length === 0 && (
-          <LoadingState message="Carregando scores..." />
-        )}
-
-        {username && myUserScore.length > 0 && (
+        ) : (
           <>
-            <PageHeader
-              title="Minha Pontuação"
-              description="Acompanhe seu desempenho e veja como está se saindo no grupo"
-            />
-
-            <SummaryCards stats={myUserScore} rules={rules} />
-
-            <hr className="my-8 h-px border-0 bg-primary-700/50" />
-          </>
-        )}
-
-        {groups && groups.length > 0 ? (
-          <div className="space-y-4">
-            {groups.length > 1 && (
-              <BetGroupSelectSimple
-                groups={groups}
-                onValueChange={onChangeSelectedGroup}
-                value={selectedGroup}
+            {username && myUserScore.length > 0 && (
+              <SummaryCards
+                stats={myUserScore}
+                rules={columns}
+                entry={myEntry}
+                leader={leader}
+                participants={leaderboard.length}
               />
             )}
 
-            {loading ? (
-              <LoadingState
-                message="Carregando classificação..."
-                className="min-h-[400px]"
-              />
+            {leaderboard.length === 0 ? (
+              <EmptyState pastSeason={isPastSeason} />
             ) : (
               <>
-                <div className="flex flex-col md:flex-row items-end md:items-start justify-between space-y-2">
-                  <PageHeader
-                    title={`Grupo: ${groups.find((group) => group.groupId === selectedGroup)?.name}`}
-                    description="Acompanhe seu desempenho e dos demais integrantes"
-                  />
-
-                  <div className="flex flex-col items-end justify-end space-y-2">
-                    {!isPastSeason && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="bg-green-600"
-                        onClick={forceRefreshTable}
-                      >
-                        <RefreshCcw className="w-4 h-4 mx-2" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {leaderboard.length === 0 ? (
-                  <EmptyState pastSeason={isPastSeason} />
-                ) : (
-                  <LeaderboardTable
-                    leaderboard={leaderboard}
-                    expandedRows={expandedRows}
-                    selectedGroup={selectedGroup}
-                    currentUsername={username}
-                    isExpired={isExpired}
-                    onToggleRow={toggleRow}
-                    getRuleByRuleId={getRuleByRuleId}
-                  />
+                {!normalizedQuery && leaderboard.length >= 3 && (
+                  <Podium entries={leaderboard} currentUsername={username} />
                 )}
 
-                {username && leaderboard.length > 0 && (
-                  <div className="flex flex-col items-end justify-end space-y-2">
-                    <ExportGroupPDFDropdown
-                      groupName={
-                        groups.find((group) => group.groupId === selectedGroup)
-                          ?.name ?? ''
-                      }
-                      deadline={
-                        isPastSeason && pastSeasonDeadline
-                          ? new Date(pastSeasonDeadline)
-                          : deadline
-                            ? new Date(deadline)
-                            : new Date()
-                      }
-                      leaderboard={leaderboard}
-                      getRuleByRuleId={getRuleByRuleId}
-                      disabled={!isExpired}
-                    />
-                    {!isExpired && (
-                      <p className="text-xs text-gray-400/80">
-                        Funcão estará disponível após encerramento das apostas
-                      </p>
-                    )}
-                  </div>
-                )}
+                <LeaderboardTable
+                  leaderboard={visibleEntries}
+                  totalPlayers={leaderboard.length}
+                  leaderScore={leader?.totalScore ?? 0}
+                  columns={columns}
+                  expandedRows={expandedRows}
+                  selectedGroup={selectedGroup}
+                  currentUsername={username}
+                  isExpired={isExpired}
+                  onToggleRow={toggleRow}
+                  getRuleByRuleId={getRuleByRuleId}
+                />
               </>
             )}
 
-            {selectedGroup && (
-              <GroupHistory
-                groupId={selectedGroup}
-                selectedSeason={selectedSeason}
-                onSelectSeason={onChangeSelectedSeason}
-              />
+            {username && leaderboard.length > 0 && (
+              <div className="flex flex-col items-stretch gap-2 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <span className="bg-primary-500/15 text-primary-300 grid h-9 w-9 shrink-0 place-items-center rounded-xl">
+                    {isExpired ? (
+                      <FileDown className="h-4 w-4" />
+                    ) : (
+                      <Lock className="h-4 w-4" />
+                    )}
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold text-white">
+                      Exportar classificação
+                    </p>
+                    <p className="text-xs text-gray-400">
+                      {isExpired
+                        ? 'Baixe o ranking do grupo em PDF.'
+                        : 'Disponível após o encerramento das apostas.'}
+                    </p>
+                  </div>
+                </div>
+                <ExportGroupPDFDropdown
+                  groupName={selectedGroupInfo?.name ?? ''}
+                  deadline={
+                    isPastSeason && pastSeasonDeadline
+                      ? new Date(pastSeasonDeadline)
+                      : deadline
+                        ? new Date(deadline)
+                        : new Date()
+                  }
+                  leaderboard={leaderboard}
+                  getRuleByRuleId={getRuleByRuleId}
+                  disabled={!isExpired}
+                />
+              </div>
             )}
+          </>
+        )}
 
-            <InfoCard
-              rules={getRules()}
-              year={isPastSeason ? selectedSeason : undefined}
-            />
-          </div>
-        ) : (
-          !loading && <EmptyState pastSeason={isPastSeason} />
+        {selectedGroup && (
+          <GroupHistory
+            groupId={selectedGroup}
+            selectedSeason={selectedSeason}
+            onSelectSeason={onChangeSelectedSeason}
+          />
+        )}
+
+        {showContent && columns.length > 0 && (
+          <InfoCard
+            rules={columns}
+            year={selectedSeason}
+            groupId={selectedGroup || undefined}
+          />
         )}
       </div>
     </div>

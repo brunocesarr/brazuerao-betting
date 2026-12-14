@@ -1,125 +1,164 @@
-import { RuleTypeEnum } from '@/constants/constants'
-import { LeaderboardEntry, RuleBet } from '@/types'
+import {
+  formatPts,
+  isChampionRule,
+} from '@/components/leaderboard/leaderboard-ui'
+import { getRuleMeta } from '@/components/rules/rules.utils'
+import { cn } from '@/lib/utils'
+import type { LeaderboardEntry, RuleBet } from '@/types'
+import { normalizeTeamName } from '@/utils/team-name.utils'
+import { Check, EyeOff, ListOrdered, X } from 'lucide-react'
 
 interface LeaderboardExpandedDetailsProps {
   entry: LeaderboardEntry
   getRuleByRuleId: (ruleId: string) => RuleBet | undefined
+  /**
+   * Full prediction list. Only after the deadline (or for the owner),
+   * so nobody copies someone else's bet while betting is open.
+   */
+  showPredictions?: boolean
 }
-
-interface ScoreSection {
-  title: string
-  score: number
-  teams: string[]
-  type: RuleTypeEnum
-}
-
-const EmptyTeamsMessage = () => (
-  <span className="text-sm italic text-gray-500">Não previsto</span>
-)
-
-const ChampionBadge = ({ team }: { team: string }) => (
-  <span className="inline-flex items-center gap-1 rounded-full bg-yellow-500/20 px-3 py-1.5 text-sm font-medium text-yellow-400">
-    <span className="text-base">🏆</span>
-    {team}
-  </span>
-)
-
-const TeamBadge = ({ team }: { team: string; index: number }) => (
-  <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/20 px-3 py-1.5 text-sm text-blue-400">
-    {team}
-  </span>
-)
 
 export const LeaderboardExpandedDetails = ({
   entry,
   getRuleByRuleId,
+  showPredictions = false,
 }: LeaderboardExpandedDetailsProps) => {
-  // Organize scores by type
-  const sections: ScoreSection[] = entry.score
+  const sections = entry.score
     .map((scoreEntry) => {
       const rule = getRuleByRuleId(scoreEntry.ruleId)
       if (!rule) return null
-
-      return {
-        title: rule.description,
-        score: scoreEntry.score,
-        teams: scoreEntry.teams,
-        type: rule.ruleType,
-      }
+      return { rule, score: scoreEntry.score, teams: scoreEntry.teams }
     })
-    .filter((section): section is ScoreSection => section !== null)
+    .filter((section): section is NonNullable<typeof section> => !!section)
+    .sort((a, b) => a.rule.priority - b.rule.priority)
 
-  const championSection = sections.find((s) => s.type === RuleTypeEnum.champion)
-  const otherSections = sections.filter((s) => s.type !== RuleTypeEnum.champion)
+  const hitTeams = new Set(
+    sections
+      .filter((section) => section.score > 0)
+      .flatMap((section) => section.teams.map(normalizeTeamName))
+  )
 
   return (
-    <div className="border-t border-gray-700/30 bg-[#1f1f1f]">
-      <div className="px-4 py-4 lg:px-6 lg:py-5">
-        <div className="space-y-4 lg:space-y-6">
-          {/* Champion Section */}
-          {championSection && (
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <h4 className="text-sm font-semibold text-gray-400 lg:text-base">
-                  {championSection.title}
-                </h4>
-                <span
-                  className={`rounded-full px-2 py-1 text-xs font-medium ${
-                    championSection.score > 0
-                      ? 'bg-green-500/20 text-green-400'
-                      : 'bg-gray-500/20 text-gray-400'
-                  }`}
-                >
-                  {championSection.score > 0 ? '✓ Acertou' : '✗ Errou'}
-                </span>
-              </div>
-              <div className="text-white">
-                {championSection.teams.length === 0 ? (
-                  <EmptyTeamsMessage />
+    <div className="border-t border-white/10 bg-black/30 px-3 py-4 sm:px-4 lg:px-5">
+      {sections.length === 0 ? (
+        <p className="py-4 text-center text-sm text-gray-500 italic">
+          Nenhuma aposta registrada
+        </p>
+      ) : (
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {sections.map(({ rule, score, teams }) => {
+            const meta = getRuleMeta(rule.ruleType)
+            const Icon = meta.icon
+            const champion = isChampionRule(rule.ruleType)
+            const hit = score > 0
+
+            return (
+              <li
+                key={rule.id}
+                className="rounded-2xl border border-white/10 bg-[#141414] p-3"
+              >
+                <div className="mb-2 flex items-start justify-between gap-2">
+                  <p className="flex min-w-0 items-center gap-2 text-sm font-semibold text-gray-200">
+                    <span
+                      className={cn(
+                        'grid h-7 w-7 shrink-0 place-items-center rounded-lg border',
+                        meta.accent
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="truncate" title={rule.description}>
+                      {rule.description}
+                    </span>
+                  </p>
+                  {champion ? (
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold',
+                        hit
+                          ? 'bg-yellow-400/15 text-yellow-200'
+                          : 'bg-white/5 text-gray-500'
+                      )}
+                    >
+                      {hit ? (
+                        <Check className="h-3 w-3" />
+                      ) : (
+                        <X className="h-3 w-3" />
+                      )}
+                      {hit ? 'Acertou' : 'Errou'}
+                    </span>
+                  ) : (
+                    <span className="bg-primary-500/15 text-primary-200 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums">
+                      +{formatPts(score)}
+                    </span>
+                  )}
+                </div>
+
+                {teams.length === 0 ? (
+                  <p className="text-xs text-gray-500 italic">Nenhum acerto</p>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {championSection.teams.map((team) => (
-                      <ChampionBadge key={team} team={team} />
+                  <div className="flex flex-wrap gap-1.5">
+                    {teams.map((team, idx) => (
+                      <span
+                        key={`${team}-${idx}`}
+                        className={cn(
+                          'rounded-md px-2 py-0.5 text-xs font-medium',
+                          champion
+                            ? 'bg-yellow-400/15 text-yellow-100'
+                            : 'bg-white/10 text-gray-200'
+                        )}
+                      >
+                        {champion && '🏆 '}
+                        {team}
+                      </span>
                     ))}
                   </div>
                 )}
-              </div>
-            </div>
-          )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
 
-          {/* Other Sections */}
-          {otherSections.map((section, sectionIndex) => (
-            <div key={sectionIndex}>
-              <div className="mb-2 flex items-center justify-between">
-                <h4 className="text-sm font-semibold text-gray-400 lg:text-base">
-                  {section.title}
-                </h4>
-                <span className="rounded-full bg-green-500/20 px-2 py-1 text-xs font-semibold text-green-400 text-center">
-                  {section.score} pts
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {section.teams.length === 0 ? (
-                  <EmptyTeamsMessage />
-                ) : (
-                  section.teams.map((team, idx) => (
-                    <TeamBadge key={`${team}-${idx}`} team={team} index={idx} />
-                  ))
-                )}
-              </div>
-            </div>
-          ))}
-
-          {/* Empty State */}
-          {sections.length === 0 && (
-            <div className="py-4 text-center">
-              <p className="text-sm italic text-gray-500">
-                Nenhuma aposta registrada
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
+      {/* Full prediction */}
+      {entry.predictions?.length > 0 &&
+        (showPredictions ? (
+          <div className="mt-4">
+            <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
+              <ListOrdered className="text-primary-300 h-3.5 w-3.5" />
+              Palpite completo
+              <span className="font-normal normal-case text-gray-500">
+                · acertos em destaque
+              </span>
+            </p>
+            <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-5">
+              {entry.predictions.map((team, index) => {
+                const hit = hitTeams.has(normalizeTeamName(team))
+                return (
+                  <li
+                    key={`${team}-${index}`}
+                    className={cn(
+                      'flex items-center gap-2 rounded-lg border px-2 py-1.5 text-xs',
+                      hit
+                        ? 'border-primary-400/40 bg-primary-500/10 text-white'
+                        : 'border-white/5 bg-white/[0.02] text-gray-400'
+                    )}
+                  >
+                    <span className="w-5 shrink-0 text-right font-bold tabular-nums text-gray-500">
+                      {index + 1}
+                    </span>
+                    <span className="truncate">{team}</span>
+                  </li>
+                )
+              })}
+            </ol>
+          </div>
+        ) : (
+          <p className="mt-4 flex items-center gap-1.5 text-xs text-gray-500">
+            <EyeOff className="h-3.5 w-3.5" />O palpite completo fica visível
+            após o encerramento das apostas.
+          </p>
+        ))}
     </div>
   )
 }

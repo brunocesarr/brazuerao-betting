@@ -7,14 +7,18 @@ import SearchBar from './SearchBar'
 
 interface FindGroupsTabProps {
   groups: UserBetGroup[]
+  totalCount: number
   searchQuery: string
+  seasonYear: number
   onSearchChange: (query: string) => void
   onJoinRequest: (groupId: string) => void
 }
 
 export default function FindGroupsTab({
   groups,
+  totalCount,
   searchQuery,
+  seasonYear,
   onSearchChange,
   onJoinRequest,
 }: FindGroupsTabProps) {
@@ -35,26 +39,30 @@ export default function FindGroupsTab({
   }
 
   return (
-    <div className="p-6">
-      {/* Search Bar */}
-      <div className="mb-6">
+    <div className="p-4 sm:p-6">
+      <div className="mb-6 space-y-2">
         <SearchBar
           value={searchQuery}
           onChange={onSearchChange}
-          placeholder="Procure grupos pelo nome"
+          placeholder="Procure grupos pelo nome ou desafio"
         />
+        <p className="px-1 text-xs text-gray-500" aria-live="polite">
+          {searchQuery
+            ? `${groups.length} de ${totalCount} ${totalCount === 1 ? 'grupo' : 'grupos'}`
+            : `${totalCount} ${totalCount === 1 ? 'grupo disponível' : 'grupos disponíveis'}`}
+        </p>
       </div>
 
-      {/* Available Groups */}
       {groups.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {groups
+          {[...groups]
             .sort((a, b) => a.name.localeCompare(b.name))
             .map((group) => (
               <GroupCard
                 key={group.groupId}
                 group={group}
                 variant="available"
+                seasonYear={seasonYear}
                 onJoinRequest={handleJoinGroup}
               />
             ))}
@@ -63,7 +71,7 @@ export default function FindGroupsTab({
         <EmptyState
           icon={Search}
           title="Nenhum grupo encontrado."
-          description="Tente ajustar sua pesquisa"
+          description="Tente ajustar sua pesquisa."
         />
       )}
     </div>

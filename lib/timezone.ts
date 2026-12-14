@@ -69,3 +69,37 @@ export function zonedDateTimeToUtc(
   const offset = timeZoneOffsetMinutes(new Date(firstPass), timeZone)
   return new Date(wallClockAsUtc - offset * 60_000)
 }
+
+/**
+ * Calendar year at `now` in `timeZone` (Brasília by default). Servers run in
+ * UTC, where `new Date().getFullYear()` flips to the next year at 21:00 BRT
+ * on Dec 31.
+ */
+export function currentYearInBrazil(
+  now: Date = new Date(),
+  timeZone: string = BRAZIL_TIME_ZONE
+): number {
+  const year = getFormatter(timeZone)
+    .formatToParts(now)
+    .find((part) => part.type === 'year')?.value
+  return Number(year)
+}
+
+/** Midnight of Jan 1 of `year` in `timeZone`, as a UTC instant. */
+export function startOfYearInBrazil(
+  year: number,
+  timeZone: string = BRAZIL_TIME_ZONE
+): Date {
+  return zonedDateTimeToUtc({ year, month: 1, day: 1 }, timeZone)
+}
+
+/**
+ * Whether the season of `year` may accept bets: only from Jan 1 of that
+ * same year (Brasília). E.g. the 2027 season opens on 2027-01-01 00:00 BRT.
+ */
+export function isSeasonYearStarted(
+  year: number,
+  now: Date = new Date()
+): boolean {
+  return now.getTime() >= startOfYearInBrazil(year).getTime()
+}

@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { GroupTabType } from '@/types/domain'
 import { Search, Users } from 'lucide-react'
 
@@ -7,42 +8,59 @@ interface TabNavigationProps {
   myGroupsCount: number
 }
 
+const TABS: {
+  id: GroupTabType
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}[] = [
+  { id: 'my-groups', label: 'Meus grupos', icon: Users },
+  { id: 'find-groups', label: 'Procurar grupos', icon: Search },
+]
+
 export default function TabNavigation({
   activeTab,
   onTabChange,
   myGroupsCount,
 }: TabNavigationProps) {
   return (
-    <div className="bg-white rounded-lg shadow-sm mb-2">
-      <div className="border-b border-gray-200">
-        <nav className="flex -mb-px">
-          <button
-            onClick={() => onTabChange('my-groups')}
-            className={`px-6 py-4 text-sm font-medium border-b-2 transition-colors hover:cursor-pointer ${
-              activeTab === 'my-groups'
-                ? 'border-primary-500 text-primary-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <Users className="w-4 h-4" />
-              Meus Grupos ({myGroupsCount})
-            </div>
-          </button>
-          <button
-            onClick={() => onTabChange('find-groups')}
-            className={`px-6 py-4 text-sm font-medium border-b-2 transition-colors hover:cursor-pointer ${
-              activeTab === 'find-groups'
-                ? 'border-primary-500 text-primary-600'
-                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <Search className="w-4 h-4" />
-              Procurar Grupos
-            </div>
-          </button>
-        </nav>
+    <div className="border-b border-white/10 p-3 sm:p-4">
+      <div
+        role="tablist"
+        aria-label="Seções de grupos"
+        className="grid grid-cols-2 gap-1 rounded-2xl bg-black/30 p-1 sm:inline-grid sm:w-auto"
+      >
+        {TABS.map((tab) => {
+          const Icon = tab.icon
+          const active = activeTab === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onTabChange(tab.id)}
+              className={cn(
+                'flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all',
+                active
+                  ? 'bg-primary-600 text-white shadow-md'
+                  : 'text-gray-400 hover:bg-white/5 hover:text-white'
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              {tab.label}
+              {tab.id === 'my-groups' && (
+                <span
+                  className={cn(
+                    'rounded-full px-2 py-0.5 text-[11px] tabular-nums',
+                    active ? 'bg-white/20' : 'bg-white/10'
+                  )}
+                >
+                  {myGroupsCount}
+                </span>
+              )}
+            </button>
+          )
+        })}
       </div>
     </div>
   )

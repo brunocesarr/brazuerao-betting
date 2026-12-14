@@ -1,227 +1,273 @@
-import { RuleTypeEnum } from '@/constants/constants'
+import {
+  findScore,
+  formatPts,
+  initialsOf,
+  isChampionRule,
+  rankBadgeClass,
+} from '@/components/leaderboard/leaderboard-ui'
+import { getRuleMeta } from '@/components/rules/rules.utils'
 import { useLeaderboardSeason } from '@/lib/contexts/LeaderboardContext'
-import { LeaderboardRowProps } from '@/types/leaderboard.types'
+import { cn } from '@/lib/utils'
+import type { LeaderboardEntry } from '@/types/domain'
+import type {
+  LeaderboardColumnRule,
+  LeaderboardRowProps,
+} from '@/types/leaderboard.types'
 import { leaderboardDetailsHref } from '@/utils/leaderboard-details.utils'
-import { ChevronDown, ChevronUp, Edit2, Eye } from 'lucide-react'
+import { Check, ChevronDown, Edit2, Eye, X } from 'lucide-react'
 import Link from 'next/link'
+import { memo } from 'react'
 import { LeaderboardExpandedDetails } from './LeaderboardExpandedDetails'
 
-const MEDAL_EMOJIS = ['🥇', '🥈', '🥉']
-
-const getRankDisplay = (position: number): string => {
-  return position <= 3 ? MEDAL_EMOJIS[position - 1] : `${position}º`
-}
-
-const getRowStyles = (index: number, isCurrentUser: boolean): string => {
-  const baseStyles = 'transition-colors duration-200'
-  const bgColor = index % 2 === 0 ? 'bg-[#2a2a2a]' : 'bg-[#252525]'
-  const currentUserRing = isCurrentUser
-    ? 'ring-2 ring-green-500/50 bg-green-500/5'
-    : ''
-  const hoverStyles = 'hover:bg-[#2f2f2f]'
-
-  return `${baseStyles} ${bgColor} ${currentUserRing} ${hoverStyles}`
-}
-
-export const LeaderboardTableRow = ({
+function RuleCell({
   entry,
-  index,
+  rule,
+}: {
+  entry: LeaderboardEntry
+  rule: LeaderboardColumnRule
+}) {
+  const score = findScore(entry, rule.id)
+
+  if (isChampionRule(rule.ruleType)) {
+    const hit = (score?.score ?? 0) > 0
+    return (
+      <div className="flex justify-center">
+        <span
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold',
+            hit
+              ? 'bg-yellow-400/15 text-yellow-200'
+              : 'bg-white/5 text-gray-500'
+          )}
+        >
+          {hit ? (
+            <Check className="h-3.5 w-3.5" />
+          ) : (
+            <X className="h-3.5 w-3.5" />
+          )}
+          {hit ? 'Sim' : 'Não'}
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="text-center">
+      <p className="text-base font-bold text-white tabular-nums">
+        {score?.teams.length ?? 0}
+      </p>
+      <p className="text-[11px] text-gray-500 tabular-nums">
+        {formatPts(score?.score ?? 0)}
+      </p>
+    </div>
+  )
+}
+
+function RuleChip({
+  entry,
+  rule,
+}: {
+  entry: LeaderboardEntry
+  rule: LeaderboardColumnRule
+}) {
+  const meta = getRuleMeta(rule.ruleType)
+  const Icon = meta.icon
+  const score = findScore(entry, rule.id)
+  const champion = isChampionRule(rule.ruleType)
+  const hit = (score?.score ?? 0) > 0
+
+  return (
+    <span
+      title={`${rule.description}: ${formatPts(score?.score ?? 0)}`}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold',
+        meta.accent
+      )}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      <span className="tabular-nums">
+        {champion ? (hit ? '✓' : '✗') : (score?.teams.length ?? 0)}
+      </span>
+    </span>
+  )
+}
+
+function LeaderboardTableRowComponent({
+  entry,
   isExpanded,
   isCurrentUser,
   isExpired,
   selectedGroup,
+  columns,
+  gridTemplate,
+  leaderScore,
   onToggle,
   getRuleByRuleId,
-}: LeaderboardRowProps) => {
+}: LeaderboardRowProps) {
   const season = useLeaderboardSeason()
   const detailsHref = leaderboardDetailsHref(
     entry.userId,
     selectedGroup,
     season
   )
-  const position = entry.position
-  const championScore = entry.score.find(
-    (s) => getRuleByRuleId(s.ruleId)?.ruleType === RuleTypeEnum.champion
+  const gap = Math.max(0, leaderScore - entry.totalScore)
+  const canEdit = isCurrentUser && !isExpired
+  const editHref = `/betting?groupId=${encodeURIComponent(selectedGroup)}`
+
+  const rank = (
+    <span
+      className={cn(
+        'grid h-10 w-10 shrink-0 place-items-center rounded-xl text-sm font-black tabular-nums',
+        rankBadgeClass(entry.position)
+      )}
+      aria-label={`${entry.position}º lugar`}
+    >
+      {entry.position}
+    </span>
   )
-  const exactPositionsScore = entry.score.find(
-    (s) => getRuleByRuleId(s.ruleId)?.ruleType === RuleTypeEnum.position
+
+  const player = (
+    <div className="flex min-w-0 items-center gap-3">
+      {rank}
+      <span className="bg-primary-600/30 text-primary-100 hidden h-9 w-9 shrink-0 place-items-center rounded-full text-xs font-bold sm:grid">
+        {initialsOf(entry.username)}
+      </span>
+      <div className="min-w-0">
+        <p className="truncate font-semibold text-white">{entry.username}</p>
+        {isCurrentUser ? (
+          <span className="text-primary-200 text-[11px] font-semibold">
+            Você
+          </span>
+        ) : (
+          <span className="text-[11px] text-gray-500">
+            {gap === 0 ? 'na liderança' : `-${formatPts(gap)} do líder`}
+          </span>
+        )}
+      </div>
+    </div>
   )
-  const correctZonesScore = entry.score.find(
-    (s) => getRuleByRuleId(s.ruleId)?.ruleType === RuleTypeEnum.zone
-  )
+
+  const actionClass =
+    'grid h-9 w-9 place-items-center rounded-lg text-gray-400 transition-colors hover:bg-white/10 hover:text-white'
 
   return (
-    <div className={getRowStyles(index, isCurrentUser)}>
-      {/* Desktop Layout */}
-      <div className="hidden lg:block">
-        <div className="grid grid-cols-12 gap-2 px-4 py-4 text-white xl:gap-4">
-          {/* Rank & Username */}
-          <div className="col-span-3 flex items-center gap-3">
-            <div
-              className={
-                'flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-green-500 to-green-600 font-bold text-white shadow-md' +
-                (position <= 3 ? ' text-3xl' : 'text-xs')
-              }
-            >
-              {getRankDisplay(position)}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">{entry.username}</p>
-              {isCurrentUser && (
-                <span className="text-xs text-green-400">Você</span>
-              )}
-            </div>
-          </div>
-
-          {/* Total Score */}
-          <div className="col-span-2 flex items-center justify-center">
-            <span className="text-xl font-bold text-green-400">
-              {entry.totalScore}
-            </span>
-          </div>
-
-          {/* Champion */}
-          <div className="col-span-2 flex items-center justify-center">
-            {championScore && (
-              <span
-                className={`rounded-full px-3 py-1 text-xs font-medium ${
-                  championScore.score > 0
-                    ? 'bg-green-500/20 text-green-400'
-                    : 'bg-gray-500/20 text-gray-400'
-                }`}
-              >
-                {championScore.teams.length > 0 ? '✓ Sim' : '✗ Não'}
-              </span>
-            )}
-          </div>
-
-          {/* Exact Positions */}
-          <div className="col-span-2 flex items-center justify-center">
-            <span className="text-lg font-semibold">
-              {exactPositionsScore?.teams.length ?? 0}
-            </span>
-          </div>
-
-          {/* Correct Zones */}
-          <div className="col-span-2 flex items-center justify-center">
-            <span className="text-lg font-semibold">
-              {correctZonesScore?.teams.length ?? 0}
-            </span>
-          </div>
-
-          {/* Actions */}
-          <div className="col-span-1 flex items-center justify-end gap-1">
-            <Link
-              href={detailsHref}
-              className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-700 hover:text-white"
-              title="Ver detalhes"
-            >
-              <Eye size={18} />
-            </Link>
-            <button
-              onClick={() => onToggle(entry.userId)}
-              className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-700 hover:text-white"
-              aria-label={
-                isExpanded ? 'Recolher detalhes' : 'Expandir detalhes'
-              }
-              aria-expanded={isExpanded}
-            >
-              {isExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-            </button>
-            {isCurrentUser && !isExpired && (
-              <Link
-                href={`/betting?groupId=${selectedGroup}`}
-                className="rounded-lg p-2 text-blue-400 transition-colors hover:bg-blue-500/10 hover:text-blue-300"
-                title="Editar previsões"
-              >
-                <Edit2 size={18} />
-              </Link>
-            )}
-          </div>
+    <li
+      id={`lb-row-${entry.userId}`}
+      className={cn(
+        'scroll-mt-28 overflow-hidden rounded-2xl border transition-colors',
+        isCurrentUser
+          ? 'border-primary-400/50 bg-primary-500/[0.08] ring-primary-400/30 ring-1'
+          : 'border-white/10 bg-black/20 hover:border-white/20'
+      )}
+    >
+      {/* Desktop */}
+      <div
+        className="hidden items-center gap-3 px-4 py-3 lg:grid"
+        style={{ gridTemplateColumns: gridTemplate }}
+      >
+        {player}
+        {columns.map((rule) => (
+          <RuleCell key={rule.id} entry={entry} rule={rule} />
+        ))}
+        <div className="text-right">
+          <p className="text-primary-100 text-2xl leading-none font-black tabular-nums">
+            {entry.totalScore}
+          </p>
+          <p className="text-[11px] text-gray-500">pts</p>
         </div>
-      </div>
-
-      {/* Mobile Layout - Card Style */}
-      <div className="block px-4 py-4 lg:hidden">
-        {/* Header Section */}
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-green-500 to-green-600 text-base font-bold text-white shadow-md">
-              {getRankDisplay(position)}
-            </div>
-            <div>
-              <p className="font-semibold text-white">{entry.username}</p>
-              {isCurrentUser && (
-                <span className="text-xs text-green-400">Você</span>
-              )}
-            </div>
-          </div>
-          <div className="text-right">
-            <p className="text-2xl font-bold text-green-400">
-              {entry.totalScore}
-            </p>
-            <p className="text-xs text-gray-400">pontos</p>
-          </div>
-        </div>
-
-        {/* Stats Grid */}
-        <div className="mb-3 grid grid-cols-3 gap-2 rounded-lg bg-[#1f1f1f] p-3">
-          <div className="text-center">
-            <p className="text-xs text-gray-400">Campeão</p>
-            <p className="mt-1 text-sm font-semibold text-white">
-              {championScore && championScore.teams.length > 0 ? '✓' : '✗'}
-            </p>
-          </div>
-          <div className="text-center">
-            <p className="text-xs text-gray-400">Pos. Exatas</p>
-            <p className="mt-1 text-sm font-semibold text-white">
-              {exactPositionsScore?.teams.length ?? 0}
-            </p>
-          </div>
-          <div className="text-center">
-            <p className="text-xs text-gray-400">Zonas</p>
-            <p className="mt-1 text-sm font-semibold text-white">
-              {correctZonesScore?.teams.length ?? 0}
-            </p>
-          </div>
-        </div>
-
-        {/* Actions Row */}
-        <div className="flex gap-2">
-          <Link
-            href={detailsHref}
-            className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-primary-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-600"
-          >
-            <Eye size={16} />
-            <span>Ver Detalhes</span>
+        <div className="flex items-center justify-end gap-1">
+          <Link href={detailsHref} className={actionClass} title="Ver detalhes">
+            <Eye className="h-4 w-4" />
           </Link>
           <button
+            type="button"
             onClick={() => onToggle(entry.userId)}
-            className="flex items-center justify-center rounded-lg bg-gray-700 px-4 py-2 text-white transition-colors hover:bg-gray-600"
-            aria-label={isExpanded ? 'Recolher' : 'Expandir'}
+            className={actionClass}
+            aria-label={isExpanded ? 'Recolher detalhes' : 'Expandir detalhes'}
             aria-expanded={isExpanded}
           >
-            {isExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+            <ChevronDown
+              className={cn(
+                'h-4 w-4 transition-transform',
+                isExpanded && 'rotate-180'
+              )}
+            />
           </button>
-          {isCurrentUser && !isExpired && (
+          {canEdit && (
             <Link
-              href={`/betting?groupId=${selectedGroup}`}
-              className="flex items-center justify-center rounded-lg bg-blue-500/20 px-4 py-2 text-blue-400 transition-colors hover:bg-blue-500/30"
-              title="Editar"
+              href={editHref}
+              className="text-primary-200 hover:bg-primary-500/15 grid h-9 w-9 place-items-center rounded-lg transition-colors"
+              title="Editar previsões"
             >
-              <Edit2 size={18} />
+              <Edit2 className="h-4 w-4" />
             </Link>
           )}
         </div>
       </div>
 
-      {/* Expanded Details - Same for both layouts */}
+      {/* Mobile */}
+      <div className="p-3 lg:hidden">
+        <div className="flex items-center justify-between gap-3">
+          {player}
+          <div className="shrink-0 text-right">
+            <p className="text-primary-100 text-2xl leading-none font-black tabular-nums">
+              {entry.totalScore}
+            </p>
+            <p className="text-[11px] text-gray-500">pts</p>
+          </div>
+        </div>
+
+        {columns.length > 0 && (
+          <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+            {columns.map((rule) => (
+              <RuleChip key={rule.id} entry={entry} rule={rule} />
+            ))}
+          </div>
+        )}
+
+        <div className="mt-3 flex gap-2">
+          <Link
+            href={detailsHref}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-white/10"
+          >
+            <Eye className="h-4 w-4" />
+            Detalhes
+          </Link>
+          <button
+            type="button"
+            onClick={() => onToggle(entry.userId)}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-white/10"
+            aria-expanded={isExpanded}
+          >
+            <ChevronDown
+              className={cn(
+                'h-4 w-4 transition-transform',
+                isExpanded && 'rotate-180'
+              )}
+            />
+            {isExpanded ? 'Recolher' : 'Acertos'}
+          </button>
+          {canEdit && (
+            <Link
+              href={editHref}
+              className="btn-primary flex-1 rounded-xl px-3 py-2 text-xs"
+            >
+              <Edit2 className="h-4 w-4" />
+              Editar
+            </Link>
+          )}
+        </div>
+      </div>
+
       {isExpanded && (
         <LeaderboardExpandedDetails
           entry={entry}
           getRuleByRuleId={getRuleByRuleId}
+          showPredictions={isExpired || isCurrentUser}
         />
       )}
-    </div>
+    </li>
   )
 }
+
+export const LeaderboardTableRow = memo(LeaderboardTableRowComponent)

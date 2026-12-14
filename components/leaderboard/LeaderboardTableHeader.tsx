@@ -1,12 +1,31 @@
-export const LeaderboardTableHeader = () => (
-  <div className="hidden border-b border-gray-700 bg-[#1f1f1f] px-4 py-3 lg:block">
-    <div className="grid grid-cols-12 gap-2 text-xs font-semibold uppercase tracking-wide text-gray-400 xl:gap-4 xl:text-sm">
-      <div className="col-span-3">Jogador</div>
-      <div className="col-span-2 text-center">Pontuação</div>
-      <div className="col-span-2 text-center">Campeão</div>
-      <div className="col-span-2 text-center">Pos. Exatas</div>
-      <div className="col-span-2 text-center">Zonas</div>
-      <div className="col-span-1 text-right">Ações</div>
-    </div>
+import type { LeaderboardColumnRule } from '@/types/leaderboard.types'
+
+interface LeaderboardTableHeaderProps {
+  columns: LeaderboardColumnRule[]
+  gridTemplate: string
+}
+
+/** Desktop only: one column per rule of the group in the season. */
+export const LeaderboardTableHeader = ({
+  columns,
+  gridTemplate,
+}: LeaderboardTableHeaderProps) => (
+  <div
+    aria-hidden
+    className="mb-2 hidden items-end gap-3 px-4 text-[11px] font-semibold tracking-wider text-gray-500 uppercase lg:grid"
+    style={{ gridTemplateColumns: gridTemplate }}
+  >
+    <div>Jogador</div>
+    {columns.map((rule) => (
+      <div
+        key={rule.id}
+        className="truncate text-center"
+        title={rule.description}
+      >
+        {rule.description}
+      </div>
+    ))}
+    <div className="text-right">Pontos</div>
+    <div className="text-right">Ações</div>
   </div>
 )
