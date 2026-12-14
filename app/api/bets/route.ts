@@ -5,6 +5,7 @@ import {
   resolveSeasonYear,
   SeasonClosedError,
 } from '@/lib/season'
+import { openSeasonIfDue } from '@/lib/season-lifecycle'
 import {
   findUnknownTeams,
   getSeasonTeams,
@@ -77,6 +78,16 @@ const knownErrorResponse = (error: unknown) => {
   return null
 }
 
+/**
+ * Season that writes go to. Opens the new season first if its calendar year
+ * just started (bets open on Jan 1, not when the previous one was closed).
+ */
+async function resolveWritableSeason(): Promise<number> {
+  const now = new Date()
+  await openSeasonIfDue(now)
+  return getWritableSeasonYear(now)
+}
+
 export async function GET(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions)
@@ -119,7 +130,8 @@ export async function POST(request: NextRequest) {
 
     const { predictions, groupId } = body.data
     // Writes always target the active season; the client does not choose it.
-    const season = await getWritableSeasonYear()
+    // A season whose year has not started yet is rejected (409).
+    const season = await resolveWritableSeason()
 
     // Once the season's team list is known (live table or admin-published
     // list), reject teams that do not take part in it.
@@ -171,7 +183,7 @@ export async function PATCH(request: NextRequest) {
     )
     if (!body.success) return invalidBody(body.error)
 
-    const season = await getWritableSeasonYear()
+    const season = await resolveWritableSeason()
 
     const existingUser = await existsUser({ id: session.user.id })
     if (!existingUser) {

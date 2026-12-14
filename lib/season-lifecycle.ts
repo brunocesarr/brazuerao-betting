@@ -3,7 +3,7 @@ import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeason, getSeasonByYear } from '@/lib/season'
 import { getLiveStandings, isPreviousSeasonTable } from '@/lib/standings'
-import { zonedDateTimeToUtc } from '@/lib/timezone'
+import { isSeasonYearStarted, zonedDateTimeToUtc } from '@/lib/timezone'
 import { computeLeaderboard } from '@/repositories/brazuerao.repository'
 import {
   buildRulesSnapshots,
@@ -11,10 +11,12 @@ import {
   repairLegacyDeadlineDrift,
 } from '@/repositories/group-season.repository'
 import { TeamPositionAPIResponse } from '@/types/api'
-import { Prisma } from '@prisma/client'
+import { Prisma, type Season } from '@prisma/client'
 
 /**
- * Season lifecycle: LOCKED -> (close) FINISHED -> (rollover) next year OPEN.
+ * Season lifecycle: LOCKED -> (close) FINISHED -> (rollover) next year
+ * UPCOMING -> (Jan 1 of that year, Brasília) OPEN.
+ * Bets for a season only open once its calendar year has started.
  * Every step is idempotent so the cron can safely run daily and a manual
  * override can be repeated. Concurrent runs are serialized with a row lock
  * on the Season being changed.
@@ -455,25 +457,35 @@ export interface RolloverOptions {
   betsCloseAt?: Date
   /** Allow rolling over a season that has not been closed yet. */
   force?: boolean
+  /**
+   * Reference instant. Before Jan 1 (Brasília) of the new season's year the
+   * season is created/kept UPCOMING: bets only open once its year starts.
+   */
+  now?: Date
 }
 
 export interface RolloverResult {
   year: number
   seasonCreated: boolean
   groupsCarriedOver: number
+  /** OPEN once the new season's year has started, otherwise UPCOMING. */
+  status: Season['status']
 }
 
 /**
- * Opens the season after `fromYear` and carries every group that took part
- * over to it (members are not per season, so they carry automatically).
+ * Prepares the season after `fromYear` and carries every group that took
+ * part over to it (members are not per season, so they carry automatically).
+ * The new season is only OPEN from Jan 1 of its own year; before that it
+ * stays UPCOMING and a later run (cron or openSeasonIfDue) opens it.
  * Re-running only fills in groups that are still missing. Reads and writes
  * happen in one transaction, so rule snapshots can never be stale.
  */
 export async function rolloverSeason(
   fromYear: number,
-  { betsCloseAt, force = false }: RolloverOptions = {}
+  { betsCloseAt, force = false, now = new Date() }: RolloverOptions = {}
 ): Promise<RolloverResult> {
   const year = fromYear + 1
+  const opensNow = isSeasonYearStarted(year, now)
 
   return prisma.$transaction(async (tx) => {
     await lockSeasonRow(tx, fromYear)
@@ -502,22 +514,39 @@ export async function rolloverSeason(
 
     const existing = await tx.season.findUnique({ where: { year } })
     const seasonCreated = !existing
-    const season = existing
-      ? existing.status === 'UPCOMING'
-        ? // Pre-created seasons start UPCOMING; rollover is what opens them.
-          await tx.season.update({
-            where: { year },
-            data: { status: 'OPEN', ...(betsCloseAt ? { betsCloseAt } : {}) },
-          })
-        : existing
-      : await tx.season.create({
-          data: {
-            year,
-            status: 'OPEN',
-            betsCloseAt: betsCloseAt ?? defaultBetsCloseAt(year),
-          },
-        })
 
+    let season: Season
+    if (!existing) {
+      season = await tx.season.create({
+        data: {
+          year,
+          // Bets for a season only open once its calendar year starts.
+          status: opensNow ? ('OPEN' as const) : ('UPCOMING' as const),
+          betsCloseAt: betsCloseAt ?? defaultBetsCloseAt(year),
+        },
+      })
+    } else if (existing.status === 'UPCOMING' && opensNow) {
+      // Pre-created / early-rolled seasons start UPCOMING; from Jan 1 the
+      // rollover is what opens them.
+      season = await tx.season.update({
+        where: { year },
+        data: {
+          status: 'OPEN' as const,
+          ...(betsCloseAt ? { betsCloseAt } : {}),
+        },
+      })
+    } else if (existing.status === 'UPCOMING' && betsCloseAt) {
+      // Still before Jan 1: only adjust the deadline, keep it closed.
+      season = await tx.season.update({
+        where: { year },
+        data: { betsCloseAt },
+      })
+    } else {
+      season = existing
+    }
+
+    // Groups are carried over even while UPCOMING, so on Jan 1 opening the
+    // season is just a status change (createMany skips duplicates).
     const { count } = await tx.groupSeason.createMany({
       data: missing.map((groupId) => ({
         groupId,
@@ -531,8 +560,42 @@ export async function rolloverSeason(
     // active season's deadline.
     await mirrorLegacyDeadlines(missing, season.betsCloseAt, tx)
 
-    return { year, seasonCreated, groupsCarriedOver: count }
+    return {
+      year,
+      seasonCreated,
+      groupsCarriedOver: count,
+      status: season.status,
+    }
   }, TX_OPTIONS)
+}
+
+/**
+ * Opens the active UPCOMING season as soon as its calendar year starts
+ * (idempotent). Called from the bets and active-season routes so bets open
+ * at 00:00 BRT on Jan 1 instead of waiting for the daily cron.
+ * Pass `active` when the caller already loaded it to save queries.
+ * Returns true when the season is OPEN after the call.
+ */
+export async function openSeasonIfDue(
+  now: Date = new Date(),
+  active?: Season | null
+): Promise<boolean> {
+  const season = active === undefined ? await getActiveSeason() : active
+  if (!season || season.status !== 'UPCOMING') return false
+  if (!isSeasonYearStarted(season.year, now)) return false
+
+  const previous = await getSeasonByYear(season.year - 1)
+  if (previous?.status !== 'FINISHED') return false
+
+  try {
+    const result = await rolloverSeason(previous.year, { now })
+    return result.status === 'OPEN'
+  } catch (error) {
+    // Concurrent requests right after midnight are serialized by the row
+    // lock; if one still fails, another request (or the cron) opens it.
+    console.warn(`[season] openSeasonIfDue ${season.year}: ${messageOf(error)}`)
+    return false
+  }
 }
 
 // ============================================================================
@@ -551,11 +614,14 @@ export interface CronReport {
     | 'none'
     | 'waiting-for-season-end'
     | 'waiting-for-final-table'
+    | 'waiting-for-year-start'
     | 'live-source-unavailable'
     | 'deferred-no-time-left'
     | 'closed-and-rolled-over'
+    | 'closed-rolled-over-upcoming'
     | 'closed-rollover-pending'
     | 'rolled-over'
+    | 'rolled-over-upcoming'
   closed?: CloseSeasonResult
   rollover?: RolloverResult
   /** Daily health check of the live table source. */
@@ -630,20 +696,28 @@ async function runCronSteps(
   if (!active) return
 
   // A season closed earlier whose rollover did not complete: finish it.
+  // Before Jan 1 the next season is created UPCOMING (not open for bets).
   if (active.status === 'FINISHED') {
-    report.rollover = await rolloverSeason(active.year)
-    report.action = 'rolled-over'
+    report.rollover = await rolloverSeason(active.year, { now })
+    report.action =
+      report.rollover.status === 'OPEN' ? 'rolled-over' : 'rolled-over-upcoming'
     return
   }
 
-  // A pre-created UPCOMING season becomes "active" (newest of any status)
-  // once the previous one is FINISHED and nothing is OPEN/LOCKED. Without
-  // this branch the cron would never open it: roll the previous year over.
+  // An UPCOMING season becomes "active" (newest of any status) once the
+  // previous one is FINISHED and nothing is OPEN/LOCKED. Rolling over is
+  // idempotent: it carries missing groups and only opens the season once
+  // its calendar year has started (Jan 1, Brasília).
   if (active.status === 'UPCOMING') {
     const previous = await getSeasonByYear(active.year - 1)
     if (previous?.status === 'FINISHED') {
-      report.rollover = await rolloverSeason(previous.year)
-      report.action = 'rolled-over'
+      report.rollover = await rolloverSeason(previous.year, { now })
+      report.action =
+        report.rollover.status === 'OPEN'
+          ? 'rolled-over'
+          : 'waiting-for-year-start'
+    } else if (!isSeasonYearStarted(active.year, now)) {
+      report.action = 'waiting-for-year-start'
     }
     return
   }
@@ -712,15 +786,19 @@ async function runCronSteps(
     return
   }
 
-  report.rollover = await rolloverSeason(active.year)
-  report.action = 'closed-and-rolled-over'
+  // Closing in Nov/Dec creates next year's season UPCOMING; it opens on Jan 1.
+  report.rollover = await rolloverSeason(active.year, { now })
+  report.action =
+    report.rollover.status === 'OPEN'
+      ? 'closed-and-rolled-over'
+      : 'closed-rolled-over-upcoming'
 }
 
 /**
  * Daily job. Locks seasons whose deadline passed, checks the live source
  * and deadline consistency, then, once the league table is final, closes
- * the LOCKED season and opens the next one. Alerts are always delivered,
- * also when a step throws.
+ * the LOCKED season and prepares the next one (opened from Jan 1 of its
+ * year). Alerts are always delivered, also when a step throws.
  */
 export async function runSeasonCron(
   now = new Date(),
