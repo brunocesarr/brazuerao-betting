@@ -46,6 +46,8 @@ next-env.d.ts
 
 /lib/generated/prisma
 
-# history import: real e-mails, never committed
+# history import: real e-mails, never committed. The spreadsheet data
+# (scripts/data/brazuerao-history.ts) is versioned so CI can typecheck and
+# test it; e-mails live only in *.local.* files.
 scripts/import-history/players.local.json
-scripts/data/*
+scripts/data/*.local.*

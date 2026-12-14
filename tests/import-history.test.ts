@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs'
+import { join } from 'path'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/prisma', () => ({ prisma: {} }))
@@ -16,13 +18,13 @@ import {
   withRuleOverrides,
 } from '@/lib/history-import'
 import { isTableComplete } from '@/lib/season-lifecycle'
-import {
-  HISTORY,
-  PARTICIPANT_EMAILS,
-  TEAM_ALIASES,
-} from '@/scripts/data/brazuerao-history'
+import { HISTORY, TEAM_ALIASES } from '@/scripts/data/brazuerao-history'
+import { readParticipantEmails } from '@/scripts/participant-emails'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 import { defaultRules } from './fixtures'
+
+/** Local-only (gitignored): null in CI. */
+const PARTICIPANT_EMAILS = readParticipantEmails()
 
 const problemsOf = (data: HistoryYear): string[] => {
   try {
@@ -109,12 +111,24 @@ describe('dados históricos (planilhas)', () => {
     ])
   })
 
-  it('todo participante tem entrada em PARTICIPANT_EMAILS', () => {
-    const participants = new Set(HISTORY.flatMap((y) => Object.keys(y.bets)))
-    participants.forEach((participant) =>
-      expect(PARTICIPANT_EMAILS).toHaveProperty(participant)
+  it('a planilha versionada não contém e-mails', () => {
+    const source = readFileSync(
+      join(process.cwd(), 'scripts', 'data', 'brazuerao-history.ts'),
+      'utf8'
     )
+    expect(source).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.-]+/)
   })
+
+  // The e-mails file is local-only (gitignored), so CI skips this check.
+  it.skipIf(!PARTICIPANT_EMAILS)(
+    'todo participante tem entrada no arquivo de e-mails',
+    () => {
+      const participants = new Set(HISTORY.flatMap((y) => Object.keys(y.bets)))
+      participants.forEach((participant) =>
+        expect(PARTICIPANT_EMAILS).toHaveProperty(participant)
+      )
+    }
+  )
 
   it('todas as apostas da planilha são válidas', () => {
     expect(HISTORY.flatMap(problemsOf)).toEqual([])

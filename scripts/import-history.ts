@@ -14,6 +14,10 @@
  *                       THIS group, e.g. an admin who only manages it
  *   --force             replace a year already loaded for this group
  *
+ * Real e-mails are NOT in the versioned spreadsheet data: they are read
+ * from scripts/data/participant-emails.local.json (gitignored;
+ * { "Nome na planilha": "email" }) or from the file in HISTORY_EMAILS_FILE.
+ *
  * Only APPROVED members of the group are loaded (the live ranking rule),
  * minus --exclude. Skipped participants are listed; bets and results this
  * script created for them earlier are removed when the year is rewritten.
@@ -41,11 +45,11 @@ import { getActiveSeasonYear } from '@/lib/season'
 import { zonedDateTimeToUtc } from '@/lib/timezone'
 import type { LeaderboardEntry } from '@/repositories/brazuerao.repository'
 import { getGroupSeasonRules } from '@/repositories/group-season.repository'
+import { HISTORY, TEAM_ALIASES } from '@/scripts/data/brazuerao-history'
 import {
-  HISTORY,
-  PARTICIPANT_EMAILS,
-  TEAM_ALIASES,
-} from '@/scripts/data/brazuerao-history'
+  type ParticipantEmails,
+  requireParticipantEmails,
+} from '@/scripts/participant-emails'
 import { TeamPositionAPIResponse } from '@/types/api'
 import { BetRuleDBModel } from '@/types/entities'
 import { normalizeTeamName } from '@/utils/team-name.utils'
@@ -98,14 +102,17 @@ const describeRules = (
     .join(', ')
 
 /** Spreadsheet name -> account. Missing ones are skipped, not fatal. */
-async function resolveAccounts(participants: string[]) {
+async function resolveAccounts(
+  participants: string[],
+  emails: ParticipantEmails
+) {
   const accounts = new Map<string, HistoryParticipant>()
   const missing = new Map<string, string>()
 
   for (const participant of participants) {
-    const email = PARTICIPANT_EMAILS[participant]?.trim()
+    const email = emails[participant]?.trim()
     if (!email) {
-      missing.set(participant, 'sem e-mail em PARTICIPANT_EMAILS')
+      missing.set(participant, 'sem e-mail no arquivo de e-mails')
       continue
     }
     const user = await prisma.user.findFirst({
@@ -380,13 +387,16 @@ async function main() {
   // 1) Spreadsheet data (no database needed).
   const validated = validateHistory(years, TEAM_ALIASES)
 
+  // Real e-mails come from the gitignored local file; fail early without it.
+  const participantEmails = requireParticipantEmails()
+
   const participants = Array.from(
     new Set(validated.flatMap((y) => y.bets.map((bet) => bet.participant)))
   )
   const { excluded, unknown } = resolveExclusions(
     excludeTokens,
     participants,
-    PARTICIPANT_EMAILS
+    participantEmails
   )
   if (unknown.length > 0) {
     fail(`--exclude: ninguém na planilha com ${unknown.join(', ')}`)
@@ -441,7 +451,10 @@ async function main() {
   if (badOverrides.length > 0) throw new HistoryDataError(badOverrides)
 
   // 4) Accounts, group members and (optional) shields from the live table.
-  const { accounts, missing } = await resolveAccounts(participants)
+  const { accounts, missing } = await resolveAccounts(
+    participants,
+    participantEmails
+  )
   const members = await loadApprovedMembers(groupId)
   const spreadsheetUserIds = Array.from(accounts.values()).map((a) => a.userId)
   const live = await loadLiveTeams()
