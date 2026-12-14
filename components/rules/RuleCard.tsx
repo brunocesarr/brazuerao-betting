@@ -21,9 +21,10 @@ export default function RuleCard({ rule, order, tableSize }: RuleCardProps) {
   const ranges = sanitizeRanges(rule.ranges, tableSize)
 
   return (
-    <li className="group hover:border-primary-400/30 relative flex flex-col rounded-2xl border border-white/10 bg-black/20 p-4 transition-colors">
+    <li className="group hover:border-primary-400/30 relative flex min-w-0 flex-col rounded-2xl border border-white/10 bg-black/20 p-3.5 transition-colors sm:p-4">
       <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+        {/* min-w-0 + flex-1: o título encolhe e quebra em vez de empurrar o card */}
+        <div className="flex min-w-0 flex-1 items-start gap-3">
           <span
             className={cn(
               'grid h-10 w-10 shrink-0 place-items-center rounded-xl border',
@@ -32,18 +33,18 @@ export default function RuleCard({ rule, order, tableSize }: RuleCardProps) {
           >
             <Icon className="h-5 w-5" />
           </span>
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold tracking-wider text-gray-500 uppercase">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[11px] font-semibold tracking-wider text-gray-500 uppercase">
               {order}ª · {meta.label}
             </p>
-            <h3 className="leading-snug font-semibold text-white">
+            <h3 className="text-[15px] leading-snug font-semibold break-words text-white sm:text-base">
               {rule.description}
             </h3>
           </div>
         </div>
 
         <div className="shrink-0 text-right">
-          <p className="text-primary-200 text-2xl leading-none font-black tabular-nums">
+          <p className="text-primary-200 text-xl leading-none font-black tabular-nums sm:text-2xl">
             {rule.points}
           </p>
           <p className="text-[11px] text-gray-500">
@@ -52,7 +53,7 @@ export default function RuleCard({ rule, order, tableSize }: RuleCardProps) {
         </div>
       </div>
 
-      <p className="mt-3 text-sm text-gray-400">
+      <p className="mt-3 text-sm break-words text-gray-400">
         {explainRule(rule, tableSize)}
       </p>
 

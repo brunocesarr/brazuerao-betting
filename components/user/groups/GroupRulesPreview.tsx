@@ -46,10 +46,10 @@ export default function GroupRulesPreview({
   }, [groupId, seasonYear])
 
   return (
-    <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
+    <div className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-3 sm:p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <p className="text-primary-300 flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.18em] uppercase">
-          <BookOpen className="h-3.5 w-3.5" />
+          <BookOpen className="h-3.5 w-3.5 shrink-0" />
           Regras em {seasonYear}
         </p>
         <Link
@@ -70,14 +70,14 @@ export default function GroupRulesPreview({
           {[0, 1, 2].map((i) => (
             <span
               key={i}
-              className="h-8 w-40 animate-pulse rounded-lg bg-white/5"
+              className="h-8 w-full max-w-40 animate-pulse rounded-lg bg-white/5"
             />
           ))}
         </div>
       ) : rules.length === 0 ? (
         <p className="text-sm text-gray-400">Nenhuma regra configurada.</p>
       ) : (
-        <ul className="flex flex-wrap gap-2">
+        <ul className="flex min-w-0 flex-wrap gap-2">
           {rules.map((rule) => {
             const meta = getRuleMeta(rule.ruleType)
             const Icon = meta.icon
@@ -86,18 +86,18 @@ export default function GroupRulesPreview({
               <li
                 key={rule.id}
                 className={cn(
-                  'inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs',
+                  'inline-flex max-w-full min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs',
                   meta.accent
                 )}
                 title={rule.description}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="max-w-[14rem] truncate font-medium">
+                <span className="min-w-0 truncate font-medium sm:max-w-[14rem]">
                   {rule.description}
                   {ranges.length > 0 &&
                     ` (${ranges.map(formatRange).join(', ')})`}
                 </span>
-                <span className="rounded bg-black/30 px-1.5 py-0.5 font-bold text-white tabular-nums">
+                <span className="shrink-0 rounded bg-black/30 px-1.5 py-0.5 font-bold text-white tabular-nums">
                   +{rule.points}
                 </span>
               </li>

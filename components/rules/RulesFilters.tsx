@@ -21,8 +21,9 @@ interface RulesFiltersProps {
   onGroupChange: (groupId: string) => void
 }
 
+// text-base no mobile: evita o zoom automático do iOS ao focar o select.
 const selectClass =
-  'focus-visible:ring-primary-400 h-11 w-full appearance-none rounded-xl border border-white/15 bg-white/5 pr-10 pl-4 text-sm text-white transition-colors hover:border-white/25 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 [&>option]:bg-[#141414]'
+  'focus-visible:ring-primary-400 h-11 w-full min-w-0 appearance-none truncate rounded-xl border border-white/15 bg-white/5 pr-10 pl-4 text-base text-white transition-colors hover:border-white/25 focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm [&>option]:bg-[#141414]'
 
 /** Native selects: best UX on mobile (system picker) and accessible by default. */
 export default function RulesFilters({
@@ -44,14 +45,14 @@ export default function RulesFilters({
   return (
     <section
       aria-label="Filtrar regras"
-      className="grid gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:grid-cols-[200px_minmax(0,1fr)] sm:p-5"
+      className="grid grid-cols-1 gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:grid-cols-[200px_minmax(0,1fr)] sm:p-5"
     >
-      <div>
+      <div className="min-w-0">
         <label
           htmlFor="rules-season"
           className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wider text-gray-400 uppercase"
         >
-          <CalendarDays className="text-primary-300 h-4 w-4" />
+          <CalendarDays className="text-primary-300 h-4 w-4 shrink-0" />
           Temporada
         </label>
         <div className="relative">
@@ -75,12 +76,12 @@ export default function RulesFilters({
         </div>
       </div>
 
-      <div>
+      <div className="min-w-0">
         <label
           htmlFor="rules-group"
           className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wider text-gray-400 uppercase"
         >
-          <Users className="text-primary-300 h-4 w-4" />
+          <Users className="text-primary-300 h-4 w-4 shrink-0" />
           Grupo
         </label>
         <div className="relative">
@@ -103,7 +104,7 @@ export default function RulesFilters({
           </select>
           <ChevronDown className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-gray-400" />
         </div>
-        <p className="mt-1.5 text-xs text-gray-500">
+        <p className="mt-1.5 text-xs break-words text-gray-500">
           {isLoadingGroups
             ? 'Carregando grupos da temporada...'
             : groups.length > 0

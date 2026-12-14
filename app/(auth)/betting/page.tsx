@@ -522,7 +522,7 @@ function BettingContent() {
         {userGroups.length > 1 && (
           <section
             aria-label="Grupo da aposta"
-            className="grid gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-end"
+            className="grid grid-cols-1 gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-end"
           >
             <BetGroupSelectSimple
               groups={userGroups}
@@ -673,7 +673,7 @@ function BettingContent() {
                 </DndContext>
               </section>
 
-              <aside className="lg:sticky lg:top-24">
+              <aside className="min-w-0 lg:sticky lg:top-24">
                 <PredictionSummary predictions={predictions} />
               </aside>
             </div>

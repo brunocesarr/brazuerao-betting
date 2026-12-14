@@ -89,11 +89,11 @@ export default function MyGroupsTab({
   ]
 
   return (
-    <div className="p-4 sm:p-6">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="min-w-0 p-3 sm:p-6">
+      <div className="mb-5 flex min-w-0 flex-col gap-3 sm:mb-6 sm:flex-row sm:items-center sm:justify-between">
         {groups.length > 0 ? (
           <div
-            className="flex gap-1.5 overflow-x-auto pb-1"
+            className="-mx-1 flex min-w-0 gap-1.5 overflow-x-auto px-1 pb-1"
             role="group"
             aria-label="Filtrar meus grupos"
           >
@@ -105,7 +105,7 @@ export default function MyGroupsTab({
                 aria-pressed={filter === item.id}
                 disabled={item.id !== 'all' && counts[item.id] === 0}
                 className={cn(
-                  'shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                  'shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3.5',
                   filter === item.id
                     ? 'border-primary-400/50 bg-primary-500/20 text-primary-100'
                     : 'border-white/10 bg-white/5 text-gray-400 hover:text-white'
@@ -125,7 +125,7 @@ export default function MyGroupsTab({
         <button
           type="button"
           onClick={onCreateClick}
-          className="btn-primary rounded-xl px-5 py-2.5"
+          className="btn-primary min-h-11 w-full rounded-xl px-5 py-2.5 sm:w-auto"
         >
           <Plus className="h-5 w-5" />
           Criar novo grupo
@@ -134,7 +134,12 @@ export default function MyGroupsTab({
 
       {groups.length > 0 ? (
         visibleGroups.length > 0 ? (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          /*
+            grid-cols-1 = repeat(1, minmax(0,1fr)). Sem ele a coluna implícita
+            é "auto" e cresce até o nome do grupo (truncate/nowrap), estourando
+            a largura da tela no mobile.
+          */
+          <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 lg:grid-cols-3">
             {visibleGroups.map((group) => (
               <GroupCard
                 key={group.groupId}

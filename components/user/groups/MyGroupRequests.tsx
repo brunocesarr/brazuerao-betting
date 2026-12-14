@@ -494,8 +494,8 @@ export default function MyGroupRequestTable({
           {request.username?.charAt(0)}
         </span>
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <p className="truncate text-sm font-semibold text-white">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <p className="max-w-full min-w-0 truncate text-sm font-semibold text-white">
               {request.username}
               {isViewer(request) && (
                 <span className="ml-1 text-xs font-normal text-gray-500">
@@ -619,7 +619,10 @@ export default function MyGroupRequestTable({
           <p className="text-primary-300 text-[11px] font-semibold tracking-[0.2em] uppercase">
             Gerenciar grupo · Temporada {seasonYear}
           </p>
-          <h2 className="mt-1 truncate text-2xl font-black text-white">
+          <h2
+            className="mt-1 line-clamp-2 text-xl font-black break-words text-white sm:text-2xl"
+            title={userBetGroup.name}
+          >
             {userBetGroup.name}
           </h2>
           <span
@@ -711,8 +714,8 @@ export default function MyGroupRequestTable({
       )}
 
       {/* Stats + rules of the season */}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
-        <dl className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
+        <dl className="grid min-w-0 grid-cols-3 gap-2">
           {[
             { label: 'Membros', value: approvedCount, icon: Users },
             { label: 'Admins', value: adminCount, icon: ShieldCheck },
@@ -724,11 +727,11 @@ export default function MyGroupRequestTable({
           ].map(({ label, value, icon: Icon }) => (
             <div
               key={label}
-              className="rounded-2xl border border-white/10 bg-black/20 p-3"
+              className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-2.5 sm:p-3"
             >
-              <dt className="flex items-center gap-1 text-[10px] tracking-wider text-gray-400 uppercase">
-                <Icon className="text-primary-300 h-3.5 w-3.5" />
-                {label}
+              <dt className="flex min-w-0 items-center gap-1 text-[10px] tracking-wider text-gray-400 uppercase">
+                <Icon className="text-primary-300 h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{label}</span>
               </dt>
               <dd className="mt-1 text-xl font-black text-white tabular-nums">
                 {isLoading ? '…' : value}
