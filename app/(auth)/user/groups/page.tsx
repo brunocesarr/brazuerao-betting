@@ -7,8 +7,10 @@ import FindGroupsTab from '@/components/user/groups/FindGroupsTab'
 import MyGroupRequestCards from '@/components/user/groups/MyGroupRequests'
 import MyGroupsTab from '@/components/user/groups/MyGroupsTab'
 import TabNavigation from '@/components/user/groups/TabNavigation'
+import { DefaultValues } from '@/constants/constants'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
+import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useToast } from '@/lib/contexts/ToastContext'
 import {
   getAllBetGroups,
@@ -17,9 +19,9 @@ import {
   getAllRequestStatus,
 } from '@/services/brazuerao.service'
 import { GroupTabType, RuleBet, UserBetGroup } from '@/types/domain'
-import { Search } from 'lucide-react'
+import { Clock, Search, ShieldCheck, Users } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 
 /**
  * useSearchParams() must sit under a <Suspense> boundary, otherwise the
@@ -43,6 +45,7 @@ function GroupManagementContent() {
     joinGroup,
     isLoading: isLoadingAuth,
   } = useAuth()
+  const { year: seasonYear, season, isLoading: seasonLoading } = useSeason()
   const { showToast } = useToast()
   const { confirm } = useConfirmDialog()
 
@@ -57,6 +60,7 @@ function GroupManagementContent() {
   const [rules, setRules] = useState<RuleBet[]>([])
   const [availableGroups, setAvailableGroups] = useState<UserBetGroup[]>([])
   const [selectedGroup, setSelectedGroup] = useState<UserBetGroup | null>()
+  const managementRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     fetchRules()
@@ -105,7 +109,6 @@ function GroupManagementContent() {
 
   const fetchRules = async () => {
     try {
-      setIsLoading(false)
       const rules = await getAllBetRules()
       setRules(rules)
       await Promise.all([getAllGroupRoles(), getAllRequestStatus()])
@@ -138,7 +141,7 @@ function GroupManagementContent() {
       rules,
     })
     if (!newGroup) return
-    setSelectedGroup(newGroup)
+    handleSelectGroup(newGroup)
   }
 
   const handleUpdateGroupInfo = async (
@@ -175,88 +178,171 @@ function GroupManagementContent() {
     await deleteGroup(groupId)
   }
 
-  const filteredGroups = availableGroups.filter(
-    (group) =>
-      group.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      group.challenge?.toLowerCase().includes(searchQuery.toLowerCase())
-  )
-
-  const loadingComponent = () => {
-    return (
-      <div className="flex items-center justify-center min-h-[500px]">
-        <div className="text-center">
-          <div className="border-primary-600 mx-auto mb-4 h-16 w-16 animate-spin rounded-full border-b-2"></div>
-          <p className="text-gray-600">Carregando...</p>
-        </div>
-      </div>
+  /** Opens the management panel and brings it into view. */
+  const handleSelectGroup = (group: UserBetGroup) => {
+    setSelectedGroup(group)
+    requestAnimationFrame(() =>
+      managementRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
     )
   }
 
+  const query = searchQuery.trim().toLowerCase()
+  const filteredGroups = availableGroups.filter(
+    (group) =>
+      group.name.toLowerCase().includes(query) ||
+      group.challenge?.toLowerCase().includes(query)
+  )
+
+  const adminCount = myGroups.filter(
+    (group) =>
+      !!group.roleGroupId &&
+      group.roleGroupId === DefaultValues.adminGroupRule?.id
+  ).length
+  const pendingCount = myGroups.filter(
+    (group) =>
+      !!group.requestStatusId &&
+      group.requestStatusId === DefaultValues.pendingRequestStatus?.id
+  ).length
+
   const contentTab = () => {
+    if (isLoading || isLoadingAuth) {
+      return (
+        <div className="grid gap-4 p-4 sm:p-6 md:grid-cols-2 lg:grid-cols-3">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div
+              key={i}
+              className="h-52 animate-pulse rounded-2xl bg-white/5"
+            />
+          ))}
+        </div>
+      )
+    }
+
     return activeTab === 'my-groups' ? (
       <MyGroupsTab
         groups={myGroups}
         selectedGroupId={selectedGroup?.groupId}
+        season={season}
+        seasonYear={seasonYear}
         onCreateClick={() => setShowCreateModal(true)}
         onDeleteGroup={handleDeleteGroup}
-        onSelectGroup={setSelectedGroup}
+        onSelectGroup={handleSelectGroup}
       />
     ) : availableGroups.length > 0 ? (
       <FindGroupsTab
         groups={filteredGroups}
+        totalCount={availableGroups.length}
         searchQuery={searchQuery}
+        seasonYear={seasonYear}
         onSearchChange={setSearchQuery}
         onJoinRequest={handleJoinRequest}
       />
     ) : (
-      <EmptyState
-        icon={Search}
-        title="Nenhum grupo disponível."
-        description=""
-      />
+      <div className="p-4 sm:p-6">
+        <EmptyState
+          icon={Search}
+          title="Nenhum grupo disponível."
+          description="Você já participa de todos os grupos visíveis. Que tal criar um novo?"
+        />
+      </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-[#1a1a1a]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-white mb-2">Grupos</h1>
-          <p className="text-white/60">Gerencia seus grupos e descubra novos</p>
-        </div>
+    <div className="min-h-screen bg-[#1a1a1a] pt-6 pb-16 sm:pt-10">
+      <div className="mx-auto max-w-7xl space-y-6 px-3 sm:px-6 lg:px-8">
+        {/* Hero */}
+        <header className="border-primary-500/20 from-primary-800 relative overflow-hidden rounded-3xl border bg-gradient-to-br via-[#0f1c1d] to-[#161616] p-5 shadow-2xl sm:p-8">
+          <div
+            aria-hidden
+            className="bg-primary-500/20 pointer-events-none absolute -top-24 -right-16 h-64 w-64 rounded-full blur-3xl"
+          />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -bottom-24 -left-10 h-56 w-56 rounded-full bg-purple-600/10 blur-3xl"
+          />
 
-        <div className="bg-white rounded-lg">
-          {/* Tab Navigation */}
+          <div className="relative">
+            <p className="text-primary-300 text-xs font-semibold tracking-[0.2em] uppercase">
+              Brazuerão{seasonLoading ? '' : ` · Temporada ${seasonYear}`}
+            </p>
+            <h1 className="mt-2 text-3xl font-black tracking-tight text-white sm:text-4xl">
+              Seus grupos
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm text-gray-300 sm:text-base">
+              Dispute com a galera: gerencie seus grupos, acompanhe os prazos da
+              temporada e encontre novos rivais.
+            </p>
+
+            <dl className="mt-6 grid grid-cols-3 gap-2 sm:max-w-xl sm:gap-3">
+              <HeroStat icon={Users} label="Grupos" value={myGroups.length} />
+              <HeroStat
+                icon={ShieldCheck}
+                label="Administro"
+                value={adminCount}
+              />
+              <HeroStat icon={Clock} label="Pendentes" value={pendingCount} />
+            </dl>
+          </div>
+        </header>
+
+        {/* Tabs + content */}
+        <section className="overflow-hidden rounded-3xl border border-white/10 bg-[#141414] shadow-xl">
           <TabNavigation
             activeTab={activeTab}
             onTabChange={setActiveTab}
             myGroupsCount={myGroups.length}
           />
+          {contentTab()}
+        </section>
 
-          {/* Tab Content */}
-          {isLoading || isLoadingAuth ? loadingComponent() : contentTab()}
-
-          {/* Create Group Modal */}
-          <CreateGroupModal
-            rules={rules}
-            isOpen={showCreateModal}
-            mode="create"
-            onClose={() => setShowCreateModal(false)}
-            onSubmit={handleCreateGroup}
-          />
-        </div>
+        {/* Create Group Modal */}
+        <CreateGroupModal
+          rules={rules}
+          isOpen={showCreateModal}
+          mode="create"
+          onClose={() => setShowCreateModal(false)}
+          onSubmit={handleCreateGroup}
+        />
 
         {!(isLoading || isLoadingAuth) && selectedGroup && (
-          <div className="mt-8 bg-white rounded-lg p-6">
+          <section
+            ref={managementRef}
+            aria-label={`Gerenciar ${selectedGroup.name}`}
+            className="border-primary-500/20 scroll-mt-24 rounded-3xl border bg-[#141414] p-4 shadow-xl sm:p-6"
+          >
             <MyGroupRequestCards
               userBetGroup={selectedGroup}
               onUpdateGroupInfo={handleUpdateGroupInfo}
               onGroupChange={setSelectedGroup}
+              onClose={() => setSelectedGroup(null)}
             />
-          </div>
+          </section>
         )}
       </div>
+    </div>
+  )
+}
+
+function HeroStat({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon: React.ComponentType<{ className?: string }>
+  label: string
+  value: number
+}) {
+  return (
+    <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2.5">
+      <dt className="flex items-center gap-1.5 text-[11px] tracking-wider text-gray-400 uppercase">
+        <Icon className="text-primary-300 h-3.5 w-3.5" />
+        {label}
+      </dt>
+      <dd className="text-xl font-black text-white tabular-nums">{value}</dd>
     </div>
   )
 }
