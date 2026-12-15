@@ -227,3 +227,13 @@ model RateLimit {
 
   @@index([expiresAt])
 }
+
+/// Última tabela AO VIVO válida raspada do Globo Esporte.
+/// Usada quando a raspagem falha numa instância sem cache em memória.
+/// Tabelas finais continuam em Season.finalStandings.
+model StandingsSnapshot {
+  key       String   @id
+  data      Json
+  fetchedAt DateTime
+  updatedAt DateTime @updatedAt @default(now())
+}

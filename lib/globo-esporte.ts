@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { sendOpsAlert } from '@/lib/ops-alert'
 import { TeamPositionAPIResponse } from '@/types/api'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 import axios from 'axios'
@@ -8,15 +9,20 @@ const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
 /**
- * Two cache layers:
+ * Cache layers, fastest first:
+ * - local (per instance): short, avoids a cache round trip per request;
  * - shared (Next.js Data Cache): one scrape every few minutes for ALL
  *   serverless instances, so a traffic spike does not multiply requests;
- * - local (per instance): short, avoids a cache round trip per request.
+ * - persisted (StandingsSnapshot table): last good table, read ONLY when a
+ *   scrape fails on an instance with no local cache (cold start).
  */
 const LOCAL_CACHE_TTL_MS = 60 * 1000
 const SHARED_CACHE_REVALIDATE_SECONDS = 5 * 60
 const SHARED_CACHE_KEY = ['globo-esporte', 'brasileirao-serie-a', 'v1']
 export const GLOBO_STANDINGS_CACHE_TAG = 'globo-standings'
+
+/** Older persisted tables are not served: better an error than a lie. */
+const SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Sanity bounds for a league table (Série A has 20 teams). */
 const MIN_TEAMS = 2
@@ -46,6 +52,9 @@ let inFlight: Promise<TeamPositionAPIResponse[]> | null = null
 
 type Scraper = () => Promise<TeamPositionAPIResponse[]>
 let sharedScraper: Promise<Scraper | null> | null = null
+
+type SnapshotStore = typeof import('@/lib/standings-snapshot')
+let snapshotStore: Promise<SnapshotStore | null> | null = null
 
 const copy = (table: TeamPositionAPIResponse[]) =>
   table.map((team) => ({ ...team }))
@@ -135,11 +144,67 @@ export function parseGloboStandings(html: string): TeamPositionAPIResponse[] {
   return table
 }
 
+/**
+ * Persisted snapshot store. Only exists inside the Next.js server runtime:
+ * scripts and tests never touch the database through this module. Loaded
+ * lazily so Prisma is not pulled into other contexts.
+ */
+function getSnapshotStore(): Promise<SnapshotStore | null> {
+  if (!process.env.NEXT_RUNTIME) return Promise.resolve(null)
+
+  if (!snapshotStore) {
+    snapshotStore = import('@/lib/standings-snapshot').catch((error) => {
+      console.warn('[globo-esporte] snapshot store unavailable', error)
+      return null
+    })
+  }
+  return snapshotStore
+}
+
+/** Best effort: a failed write must never break a successful scrape. */
+async function persistSnapshot(table: TeamPositionAPIResponse[]) {
+  try {
+    const store = await getSnapshotStore()
+    await store?.saveStandingsSnapshot(table)
+  } catch (error) {
+    console.warn('[globo-esporte] could not persist snapshot', error)
+  }
+}
+
+/** Last good table from the database, if recent and still plausible. */
+async function readSnapshot(): Promise<{
+  data: TeamPositionAPIResponse[]
+  fetchedAt: Date
+} | null> {
+  try {
+    const store = await getSnapshotStore()
+    const snapshot = await store?.loadStandingsSnapshot()
+    if (!snapshot) return null
+
+    if (Date.now() - snapshot.fetchedAt.getTime() > SNAPSHOT_MAX_AGE_MS) {
+      console.warn(
+        '[globo-esporte] persisted snapshot too old, not serving it',
+        snapshot.fetchedAt.toISOString()
+      )
+      return null
+    }
+
+    validateTable(snapshot.data)
+    return snapshot
+  } catch (error) {
+    console.warn('[globo-esporte] could not read persisted snapshot', error)
+    return null
+  }
+}
+
 async function scrapeStandings(): Promise<TeamPositionAPIResponse[]> {
   const { data } = await client.get<string>('/futebol/brasileirao-serie-a/', {
     responseType: 'text',
   })
-  return parseGloboStandings(data)
+  const table = parseGloboStandings(data)
+  // Runs only on a real scrape (the shared cache skips this function).
+  await persistSnapshot(table)
+  return table
 }
 
 /**
@@ -182,8 +247,10 @@ async function readThroughSharedCache(): Promise<TeamPositionAPIResponse[]> {
  * frozen `Season.finalStandings`.
  *
  * Reads go through the local cache, then the shared cache, then the source;
- * concurrent calls on one instance share one request. Pass `fresh: true` to
- * bypass every cache (season close, health check).
+ * concurrent calls on one instance share one request. On failure, live
+ * views fall back to the local stale table, then to the persisted snapshot.
+ * Pass `fresh: true` to bypass every cache and every fallback (season
+ * close, health check).
  */
 export async function fetchGloboStandings({
   fresh = false,
@@ -207,11 +274,31 @@ export async function fetchGloboStandings({
   try {
     return copy(await request)
   } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    await sendOpsAlert(
+      'globo-esporte-scrape',
+      `Falha ao raspar a tabela do GE${fresh ? ' (leitura fresh: fechamento/health check)' : ''}: ${detail}`
+    )
+
     // Stale data beats an error page for live views; never for a close.
     if (!fresh && cache) {
       console.warn('[globo-esporte] scrape failed, serving stale table', error)
       return copy(cache.data)
     }
+
+    if (!fresh) {
+      const snapshot = await readSnapshot()
+      if (snapshot) {
+        console.warn(
+          '[globo-esporte] scrape failed on cold instance, serving persisted table from',
+          snapshot.fetchedAt.toISOString()
+        )
+        // Retry the source after the local TTL instead of hitting the DB per request.
+        cache = { data: snapshot.data, fetchedAt: Date.now() }
+        return copy(snapshot.data)
+      }
+    }
+
     throw error
   }
 }
