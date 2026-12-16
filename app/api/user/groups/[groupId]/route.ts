@@ -8,7 +8,7 @@ import {
 } from '@/repositories/brazuerao.repository'
 import { updateBetGroup } from '@/repositories/user-bet-group.repository'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 export async function DELETE(
   request: NextRequest,

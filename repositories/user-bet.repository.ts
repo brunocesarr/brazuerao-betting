@@ -2,8 +2,8 @@ import { predictionSchema, userBetPredictionsSchema } from '@/helpers/schemas'
 import { assertGroupMember } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
 import { getGroupDeadline } from '@/repositories/group-season.repository'
-import { UserBetDBModel } from '@/types/entities'
-import { Prisma } from '@prisma/client'
+import { type UserBetDBModel } from '@/types/entities'
+import { type Prisma } from '@prisma/client'
 
 type Tx = Prisma.TransactionClient
 
@@ -30,7 +30,7 @@ export const getUserBets = async (
     const bets = await prisma.bet.findMany({
       where: {
         userId,
-        season: season,
+        season,
       },
     })
 
@@ -57,7 +57,7 @@ export const getUserBetsByGroupId = async (
   try {
     const bets = await prisma.bet.findMany({
       where: {
-        season: season,
+        season,
         groupId,
       },
     })

@@ -7,7 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import { Users } from 'lucide-react'
 
 interface BetGroupSelectSimpleProps {

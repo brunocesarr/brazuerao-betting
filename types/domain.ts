@@ -3,9 +3,12 @@
  * Represents entities used within the application layers
  */
 
-import { RequestStatusEnum } from '@/constants/constants'
-import { RulesAPIResponse } from '@/types/api'
-import { RequestStatusDBModel, RoleGroupDBModel } from '@/types/entities'
+import { type RequestStatusEnum } from '@/constants/constants'
+import { type RulesAPIResponse } from '@/types/api'
+import {
+  type RequestStatusDBModel,
+  type RoleGroupDBModel,
+} from '@/types/entities'
 
 /**
  * Season in the Brazilian football league

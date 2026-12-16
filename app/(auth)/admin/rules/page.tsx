@@ -79,11 +79,9 @@ export default function AdminRulesPage() {
 
   const impact = (verb: string, result: RuleMutationResult) => {
     const now = refreshedCount(result)
-    return (
-      `${verb}. ${result.groupsAffected} grupo(s) usam esta regra` +
-      (now > 0 ? `; ${now} ainda sem apostas já usam a nova versão` : '') +
-      '. Apostas já feitas não mudam.'
-    )
+    return `${verb}. ${result.groupsAffected} grupo(s) usam esta regra${
+      now > 0 ? `; ${now} ainda sem apostas já usam a nova versão` : ''
+    }. Apostas já feitas não mudam.`
   }
 
   const handleSubmit = async (

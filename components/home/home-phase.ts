@@ -1,4 +1,4 @@
-import { ActiveSeasonAPIResponse } from '@/types/api'
+import { type ActiveSeasonAPIResponse } from '@/types/api'
 
 /**
  * What the home page is "about" right now, derived from the active season:

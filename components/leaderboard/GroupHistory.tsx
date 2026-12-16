@@ -2,7 +2,7 @@
 
 import { cn } from '@/lib/utils'
 import { getGroupHistory } from '@/services/brazuerao.service'
-import { GroupHistoryEntryAPIResponse } from '@/types/api'
+import { type GroupHistoryEntryAPIResponse } from '@/types/api'
 import { Coins, Crown, History, LocateFixed, Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 

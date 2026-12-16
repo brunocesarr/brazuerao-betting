@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma'
 import { consumeRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit'
 import { createUser } from '@/repositories/brazuerao.repository'
 import { Prisma } from '@prisma/client'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 
 /**

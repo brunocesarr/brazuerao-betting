@@ -11,7 +11,7 @@ import {
   mirrorLegacyDeadlines,
   repairLegacyDeadlineDrift,
 } from '@/repositories/group-season.repository'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
 import { summarizeUnknownTeams } from '@/utils/bet-teams.utils'
 import { Prisma, type Season } from '@prisma/client'
 

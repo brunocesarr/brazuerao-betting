@@ -16,7 +16,7 @@ import {
   ensureGroupSeason,
   setGroupSeasonDeadline,
 } from '@/repositories/group-season.repository'
-import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
+import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
 
 /** Thrown when a group's bets for the active season are already closed. */
 export class GroupBetsClosedError extends Error {
@@ -84,7 +84,7 @@ export const getUserGroups = async (
   try {
     const userGroupRelations = await prisma.userBetGroup.findMany({
       where: {
-        userId: userId,
+        userId,
       },
       orderBy: {
         updatedAt: 'desc',
@@ -470,7 +470,7 @@ export const joinBetGroup = async (userId: string, groupId: string) => {
     const userBetGroup = await prisma.userBetGroup.create({
       data: {
         groupId: group.id,
-        userId: userId,
+        userId,
         requestStatusId: pendingRequestStatus.id,
         roleGroupId: userRole.id,
       },
@@ -498,8 +498,8 @@ export const unfollowBetGroup = async (userId: string, groupId: string) => {
     await prisma.userBetGroup.delete({
       where: {
         groupId_userId: {
-          userId: userId,
-          groupId: groupId,
+          userId,
+          groupId,
         },
       },
     })

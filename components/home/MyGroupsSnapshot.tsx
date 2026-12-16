@@ -5,7 +5,7 @@ import {
   getLeaderboardGroups,
   getScoreForLeaderboardGroup,
 } from '@/services/brazuerao.service'
-import { LeaderboardEntry, UserBetGroup } from '@/types/domain'
+import { type LeaderboardEntry, type UserBetGroup } from '@/types/domain'
 import { ArrowRight, Crown, Lock, Search, Users } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'

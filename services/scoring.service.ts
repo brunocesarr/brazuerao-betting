@@ -1,6 +1,9 @@
 import { RuleTypeEnum } from '@/constants/constants'
-import { ScoreEntryAPIResponse, TeamPositionAPIResponse } from '@/types/api'
-import { BetRuleDBModel } from '@/types/entities'
+import {
+  type ScoreEntryAPIResponse,
+  type TeamPositionAPIResponse,
+} from '@/types/api'
+import { type BetRuleDBModel } from '@/types/entities'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 
 /**

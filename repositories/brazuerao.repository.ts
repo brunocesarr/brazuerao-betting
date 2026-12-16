@@ -32,7 +32,10 @@ import {
   getUserById,
 } from '@/repositories/user.repository'
 import { calculateScore } from '@/services/scoring.service'
-import { ScoreEntryAPIResponse, TeamPositionAPIResponse } from '@/types/api'
+import {
+  type ScoreEntryAPIResponse,
+  type TeamPositionAPIResponse,
+} from '@/types/api'
 
 type RuleScore = { ruleId: string; score: number; teams: string[] }
 

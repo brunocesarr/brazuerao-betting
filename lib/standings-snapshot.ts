@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma'
-import { TeamPositionAPIResponse } from '@/types/api'
-import { Prisma } from '@prisma/client'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { type Prisma } from '@prisma/client'
 
 /** One row per scraped source. */
 const GLOBO_SNAPSHOT_KEY = 'globo-esporte:brasileirao-serie-a'

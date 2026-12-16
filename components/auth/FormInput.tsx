@@ -1,7 +1,7 @@
 'use client'
 
 import { AlertCircle, CheckCircle2 } from 'lucide-react'
-import { forwardRef, InputHTMLAttributes } from 'react'
+import { forwardRef, type InputHTMLAttributes } from 'react'
 
 interface FormInputProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string

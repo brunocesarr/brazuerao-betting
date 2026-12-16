@@ -1,6 +1,6 @@
 import { RuleTypeEnum } from '@/constants/constants'
-import { TeamPositionAPIResponse } from '@/types/api'
-import { ScoreEntry } from '@/types/domain'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { type ScoreEntry } from '@/types/domain'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 
 export interface ComparisonRow {

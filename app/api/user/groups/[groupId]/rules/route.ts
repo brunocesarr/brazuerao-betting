@@ -7,7 +7,7 @@ import {
   setGroupRules,
 } from '@/repositories/rule-admin.repository'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 

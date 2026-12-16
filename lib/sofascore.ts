@@ -1,4 +1,4 @@
-import { SeasonAPIResponse } from '@/types/api'
+import { type SeasonAPIResponse } from '@/types/api'
 
 let cachedSeasons: SeasonAPIResponse[] | null = null
 let cacheTimestamp: number | null = null

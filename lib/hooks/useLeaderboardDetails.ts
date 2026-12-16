@@ -1,4 +1,4 @@
-import { LeaderboardEntry } from '@/types'
+import { type LeaderboardEntry } from '@/types'
 import { getDetailsStatus } from '@/utils/leaderboard-details.utils'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo } from 'react'

@@ -1,7 +1,7 @@
 import { rejectUnlessAdmin } from '@/lib/admin-auth'
 import { prisma } from '@/lib/prisma'
 import { getSeasonTeams, parseSeasonTeams } from '@/lib/season-teams'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 import { Prisma } from '@prisma/client'
 import { NextResponse } from 'next/server'

@@ -7,7 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { SeasonSummaryAPIResponse } from '@/types/api'
+import { type SeasonSummaryAPIResponse } from '@/types/api'
 
 const STATUS_LABEL: Record<SeasonSummaryAPIResponse['status'], string> = {
   UPCOMING: 'em breve',

@@ -2,7 +2,7 @@ import { authOptions } from '@/lib/auth'
 import { GroupForbiddenError } from '@/lib/group-roles'
 import { setGroupAdmin } from '@/repositories/user-bet-group.repository'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 
 const patchBodySchema = z.object({

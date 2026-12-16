@@ -18,20 +18,20 @@ import { useToast } from '@/lib/contexts/ToastContext'
 import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import {
   getActiveSeasonTeams,
-  SeasonTeamsSource,
+  type SeasonTeamsSource,
 } from '@/services/standings.service'
 import {
-  TeamPositionAPIResponse,
-  TeamPrediction,
-  UserBetAPIResponse,
+  type TeamPositionAPIResponse,
+  type TeamPrediction,
+  type UserBetAPIResponse,
 } from '@/types'
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import { isBetOutdated, normalizeTeamName } from '@/utils/team-name.utils'
 import {
   type Announcements,
   closestCenter,
   DndContext,
-  DragEndEvent,
+  type DragEndEvent,
   KeyboardSensor,
   type Modifier,
   PointerSensor,

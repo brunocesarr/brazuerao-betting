@@ -10,7 +10,7 @@ import {
   getGroupRuleSettings,
   type GroupRuleSettings,
 } from '@/services/rules-admin.service'
-import { RuleBet, UserBetGroup } from '@/types/domain'
+import { type RuleBet, type UserBetGroup } from '@/types/domain'
 import {
   CalendarClock,
   Check,

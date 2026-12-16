@@ -1,6 +1,6 @@
 import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { getActiveSeasonYear, getSeasonByYear } from '@/lib/season'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
 
 /** Case/accent/whitespace-insensitive team name, for table comparisons. */
 export const normalizeTeamName = (name: string) =>

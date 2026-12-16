@@ -14,7 +14,7 @@ import {
   createNewBetGroup,
   deleteBetGroup,
   finalizeGroupSeason as finalizeGroupSeasonRequest,
-  FinalizeGroupSeasonResponse,
+  type FinalizeGroupSeasonResponse,
   getBetGroupsByUserId,
   getCurrentRequestByBetGroup,
   getUserInfo,
@@ -24,8 +24,8 @@ import {
   updateUserBetGroup,
   updateUserInfo,
 } from '@/services/user.service'
-import { UserBetAPIResponse, UserProfile } from '@/types'
-import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
+import { type UserBetAPIResponse, type UserProfile } from '@/types'
+import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
 import { signOut, useSession } from 'next-auth/react'
 import {
   createContext,
@@ -611,12 +611,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             message: SUCCESS_MESSAGES.SAVE_BET,
           })
           return true
-        } else {
-          showToast({
-            type: 'error',
-            message: ERROR_MESSAGES.SAVE_BET,
-          })
         }
+        showToast({
+          type: 'error',
+          message: ERROR_MESSAGES.SAVE_BET,
+        })
 
         return false
       } catch (err) {

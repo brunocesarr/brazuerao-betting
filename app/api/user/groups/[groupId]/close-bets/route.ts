@@ -6,7 +6,7 @@ import {
   GroupBetsClosedError,
 } from '@/repositories/user-bet-group.repository'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 /** Closes the group's bets for the active season now (ADMIN/ROOT only). */
 export async function POST(

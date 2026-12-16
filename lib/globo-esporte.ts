@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { sendOpsAlert } from '@/lib/ops-alert'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 import axios from 'axios'
 

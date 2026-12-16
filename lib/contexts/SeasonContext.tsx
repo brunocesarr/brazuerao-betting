@@ -1,7 +1,7 @@
 'use client'
 
 import { getActiveSeason } from '@/services/brazuerao.service'
-import { ActiveSeasonAPIResponse } from '@/types/api'
+import { type ActiveSeasonAPIResponse } from '@/types/api'
 import { createContext, useContext, useEffect, useState } from 'react'
 
 interface SeasonContextType {

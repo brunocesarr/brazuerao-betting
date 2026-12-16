@@ -2,9 +2,9 @@
 
 import { updateProfileSchema } from '@/helpers/schemas'
 import { cn } from '@/lib/utils'
-import { UserProfile as User } from '@/types'
+import { type UserProfile as User } from '@/types'
 import { Loader2, Lock, RotateCcw, Save } from 'lucide-react'
-import { FormEvent, KeyboardEvent, useEffect, useState } from 'react'
+import { type FormEvent, type KeyboardEvent, useEffect, useState } from 'react'
 import { z } from 'zod'
 
 interface ProfileFormProps {

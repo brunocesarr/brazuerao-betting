@@ -131,7 +131,7 @@ export async function withAPIErrorHandling<T>(
 export async function safeFetch(
   url: string,
   options: RequestInit = {},
-  source: string = 'API'
+  source = 'API'
 ): Promise<Response> {
   try {
     const response = await fetch(url, options)

@@ -15,7 +15,7 @@ export function LoadingState({
       )}
     >
       <div className="text-center">
-        <div className="border-primary-600 mx-auto mb-4 h-16 w-16 animate-spin rounded-full border-b-2"></div>
+        <div className="border-primary-600 mx-auto mb-4 h-16 w-16 animate-spin rounded-full border-b-2" />
         <p className="text-white">{message}</p>
       </div>
     </div>

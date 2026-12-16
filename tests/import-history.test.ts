@@ -8,7 +8,7 @@ import { RuleTypeEnum } from '@/constants/constants'
 import {
   filterParticipants,
   HistoryDataError,
-  HistoryYear,
+  type HistoryYear,
   resolveExclusions,
   sameStandings,
   scoreYear,

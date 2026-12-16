@@ -2,10 +2,10 @@ import { RuleTypeEnum } from '@/constants/constants'
 import {
   RULE_COLORS,
   RULE_ICONS,
-  RuleColorKey,
+  type RuleColorKey,
 } from '@/constants/leaderboard.constants'
-import { SeasonRuleAPIResponse } from '@/types/api'
-import { RuleBet } from '@/types/domain'
+import { type SeasonRuleAPIResponse } from '@/types/api'
+import { type RuleBet } from '@/types/domain'
 
 const getRuleColorKeyByRuleType = (ruleType?: string): RuleColorKey => {
   switch (ruleType) {
@@ -30,9 +30,7 @@ export const getRuleColors = (ruleType?: string) => {
   return RULE_COLORS[key] || RULE_COLORS.default
 }
 
-export const calculateScoredRules = (
-  score: Array<{ score: number }>
-): number => {
+export const calculateScoredRules = (score: { score: number }[]): number => {
   return score.filter((entry) => entry.score > 0).length
 }
 

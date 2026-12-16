@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { UserProfile } from '@/types/domain'
+import { type UserProfile } from '@/types/domain'
 import { hash } from 'bcryptjs'
 
 // MARK: - User

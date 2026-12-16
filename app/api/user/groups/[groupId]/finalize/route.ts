@@ -5,7 +5,7 @@ import {
   GroupSeasonFinalizeError,
 } from '@/lib/group-season-finalize'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 
 const bodySchema = z.object({

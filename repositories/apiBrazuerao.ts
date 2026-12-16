@@ -1,5 +1,5 @@
 import { createApiClient } from '@/lib/api'
-import { AxiosRequestConfig } from 'axios'
+import { type AxiosRequestConfig } from 'axios'
 
 // ============================================================================
 // AXIOS INSTANCE CONFIGURATION

@@ -3,8 +3,8 @@
  * Organized by domain and data flow direction
  */
 
-import { RuleTypeEnum } from '@/constants/constants'
-import { CurrentRequestBetGroup } from '@/types/domain'
+import { type RuleTypeEnum } from '@/constants/constants'
+import { type CurrentRequestBetGroup } from '@/types/domain'
 
 // ============================================================================
 // SEASON MODELS

@@ -2,9 +2,12 @@ import { authOptions } from '@/lib/auth'
 import { canViewGroup } from '@/lib/group-access'
 import { resolveSeasonYear } from '@/lib/season'
 import { getGroupSeasonRules } from '@/repositories/group-season.repository'
-import { GroupSeasonRulesAPIResponse, SeasonRuleAPIResponse } from '@/types/api'
+import {
+  type GroupSeasonRulesAPIResponse,
+  type SeasonRuleAPIResponse,
+} from '@/types/api'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 

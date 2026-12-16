@@ -1,7 +1,7 @@
 import { forgotPasswordSchema } from '@/lib/validations/auth.schema'
 import { sendPasswordResetEmail } from '@/services/email.service'
 import { createPasswordResetToken } from '@/services/password-reset.service'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 export async function POST(request: NextRequest) {
   try {

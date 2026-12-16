@@ -1,8 +1,8 @@
 import { prisma } from '@/lib/prisma'
 import { getActiveSeasonYear } from '@/lib/season'
 import { getAllBetRulesByGroupId } from '@/repositories/rules.repository'
-import { BetRuleDBModel } from '@/types/entities'
-import { GroupSeason, Prisma } from '@prisma/client'
+import { type BetRuleDBModel } from '@/types/entities'
+import { type GroupSeason, type Prisma } from '@prisma/client'
 
 type Tx = Prisma.TransactionClient | typeof prisma
 
@@ -249,9 +249,10 @@ export const getGroupSeasonRules = async (
 
   if (!groupSeason) return getAllBetRulesByGroupId(groupId)
 
-  const snapshot = groupSeason.rulesSnapshot as unknown as Array<
-    Omit<BetRuleDBModel, 'createdAt'> & { createdAt: string }
-  >
+  const snapshot = groupSeason.rulesSnapshot as unknown as (Omit<
+    BetRuleDBModel,
+    'createdAt'
+  > & { createdAt: string })[]
 
   return snapshot.map((rule) => ({
     ...rule,

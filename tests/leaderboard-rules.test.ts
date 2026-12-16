@@ -1,5 +1,5 @@
 import { RuleTypeEnum } from '@/constants/constants'
-import { RuleBet } from '@/types/domain'
+import { type RuleBet } from '@/types/domain'
 import { mergeSeasonRule } from '@/utils/leaderboard.utils'
 import { NextRequest } from 'next/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

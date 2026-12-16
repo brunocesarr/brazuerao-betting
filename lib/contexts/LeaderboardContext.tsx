@@ -9,12 +9,15 @@ import {
   getScoreForLeaderboardGroup,
   getSeasons,
 } from '@/services/brazuerao.service'
-import { SeasonRuleAPIResponse, SeasonSummaryAPIResponse } from '@/types/api'
 import {
-  LeaderboardEntry,
-  RuleBet,
-  ScoreEntry,
-  UserBetGroup,
+  type SeasonRuleAPIResponse,
+  type SeasonSummaryAPIResponse,
+} from '@/types/api'
+import {
+  type LeaderboardEntry,
+  type RuleBet,
+  type ScoreEntry,
+  type UserBetGroup,
 } from '@/types/domain'
 import { mergeSeasonRule } from '@/utils/leaderboard.utils'
 import { useSession } from 'next-auth/react'

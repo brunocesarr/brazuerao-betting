@@ -1,6 +1,6 @@
 'use client'
 
-import { UserProfile as User } from '@/types'
+import { type UserProfile as User } from '@/types'
 import { CalendarDays, Mail } from 'lucide-react'
 import Image from 'next/image'
 import { useState } from 'react'

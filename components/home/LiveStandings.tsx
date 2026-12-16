@@ -1,10 +1,10 @@
 'use client'
 
 import {
-  ActiveSeasonStandings,
+  type ActiveSeasonStandings,
   getActiveSeasonStandings,
 } from '@/services/standings.service'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
 import { ArrowRight } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'

@@ -3,8 +3,8 @@
  * Matches the Prisma schema structure
  */
 
-import { RequestStatusEnum } from '@/constants/constants'
-import { Prisma } from '@prisma/client'
+import { type RequestStatusEnum } from '@/constants/constants'
+import { type Prisma } from '@prisma/client'
 
 // ============================================================================
 // BET ENTITY

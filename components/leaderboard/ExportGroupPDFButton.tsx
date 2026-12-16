@@ -6,7 +6,7 @@ import {
   generatePredictionsComparisonPDF,
   generateSimpleLeaderboardPDF,
 } from '@/lib/pdf-generator'
-import { LeaderboardEntry, RuleBet } from '@/types/domain'
+import { type LeaderboardEntry, type RuleBet } from '@/types/domain'
 import { Download, FileText, List, Loader2, Trophy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 

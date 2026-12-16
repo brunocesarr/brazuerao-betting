@@ -2,7 +2,7 @@
 
 import TeamCrest from '@/components/betting/TeamCrest'
 import { RELEGATION_SPOTS } from '@/components/betting/zones'
-import { TeamPrediction } from '@/types'
+import { type TeamPrediction } from '@/types'
 import { Crown, ShieldAlert, Trophy } from 'lucide-react'
 
 interface PredictionSummaryProps {

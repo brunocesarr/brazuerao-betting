@@ -5,7 +5,7 @@ import {
   summarizeUnknownTeams,
   teamNamesOf,
 } from '@/utils/bet-teams.utils'
-import { Prisma } from '@prisma/client'
+import { type Prisma } from '@prisma/client'
 
 /**
  * Guard run before freezing a ranking (season close / group finalization).

@@ -1,6 +1,6 @@
 import {
   CalendarClock,
-  LucideIcon,
+  type LucideIcon,
   Rocket,
   TimerOff,
   Trophy,

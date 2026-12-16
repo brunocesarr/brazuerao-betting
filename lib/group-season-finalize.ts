@@ -12,7 +12,7 @@ import {
   ensureGroupSeason,
   setGroupSeasonDeadline,
 } from '@/repositories/group-season.repository'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
 import { summarizeUnknownTeams } from '@/utils/bet-teams.utils'
 import { Prisma } from '@prisma/client'
 

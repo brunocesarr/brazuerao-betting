@@ -7,7 +7,7 @@ import {
 } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
-import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
+import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
 
 const API_SOURCE = 'Brazuerao API'
 

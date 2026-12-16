@@ -1,4 +1,4 @@
-import { LeaderboardEntry } from '@/types'
+import { type LeaderboardEntry } from '@/types'
 import { ScoreRuleCard } from './ScoreRuleCard'
 
 interface ScoreBreakdownProps {

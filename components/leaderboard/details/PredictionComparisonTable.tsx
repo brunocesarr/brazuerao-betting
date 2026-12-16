@@ -1,7 +1,7 @@
 import { TeamShield } from '@/components/shared/TeamShield'
 import {
-  ComparisonRow,
-  ComparisonSummary,
+  type ComparisonRow,
+  type ComparisonSummary,
 } from '@/utils/prediction-comparison.utils'
 
 interface PredictionComparisonTableProps {

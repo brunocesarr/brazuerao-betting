@@ -79,8 +79,9 @@ async function checkBetTeamNames(): Promise<void> {
     )
     problems.slice(0, MAX_REPORTED_BETS).forEach((problem) => {
       console.warn(
-        `  - bet ${problem.betId} (user ${problem.userId}, group ${problem.groupId ?? 'default'}): ` +
-          problem.unknown.map((name) => `"${name}"`).join(', ')
+        `  - bet ${problem.betId} (user ${problem.userId}, group ${problem.groupId ?? 'default'}): ${problem.unknown
+          .map((name) => `"${name}"`)
+          .join(', ')}`
       )
     })
   }

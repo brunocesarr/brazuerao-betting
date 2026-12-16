@@ -3,7 +3,7 @@
 import TeamCrest from '@/components/betting/TeamCrest'
 import { getBetZone } from '@/components/betting/zones'
 import { cn } from '@/lib/utils'
-import { TeamPrediction } from '@/types'
+import { type TeamPrediction } from '@/types'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {

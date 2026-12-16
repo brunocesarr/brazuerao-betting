@@ -4,22 +4,22 @@ import { withAPIErrorHandling } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
 import {
-  ActiveSeasonAPIResponse,
-  FinalStandingsAPIResponse,
-  GroupHistoryAPIResponse,
-  GroupSeasonRulesAPIResponse,
-  SeasonRuleAPIResponse,
-  SeasonSummaryAPIResponse,
-  TeamPositionAPIResponse,
-  UserBetAPIResponse,
-  UserScoreAPIResponse,
+  type ActiveSeasonAPIResponse,
+  type FinalStandingsAPIResponse,
+  type GroupHistoryAPIResponse,
+  type GroupSeasonRulesAPIResponse,
+  type SeasonRuleAPIResponse,
+  type SeasonSummaryAPIResponse,
+  type TeamPositionAPIResponse,
+  type UserBetAPIResponse,
+  type UserScoreAPIResponse,
 } from '@/types/api'
 import {
-  GroupRole,
-  LeaderboardEntry,
-  RequestStatus,
-  RuleBet,
-  UserBetGroup,
+  type GroupRole,
+  type LeaderboardEntry,
+  type RequestStatus,
+  type RuleBet,
+  type UserBetGroup,
 } from '@/types/domain'
 
 const API_SOURCE = 'Brazuerao API'

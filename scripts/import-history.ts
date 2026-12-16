@@ -30,13 +30,13 @@ import { fetchGloboStandings } from '@/lib/globo-esporte'
 import {
   filterParticipants,
   HistoryDataError,
-  HistoryParticipant,
+  type HistoryParticipant,
   resolveExclusions,
   sameStandings,
   scoreYear,
-  SkippedParticipant,
+  type SkippedParticipant,
   unknownRuleTypes,
-  ValidatedYear,
+  type ValidatedYear,
   validateHistory,
   withRuleOverrides,
 } from '@/lib/history-import'
@@ -50,8 +50,8 @@ import {
   type ParticipantEmails,
   requireParticipantEmails,
 } from '@/scripts/participant-emails'
-import { TeamPositionAPIResponse } from '@/types/api'
-import { BetRuleDBModel } from '@/types/entities'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { type BetRuleDBModel } from '@/types/entities'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 import { Prisma } from '@prisma/client'
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { Toast as ToastType } from '@/lib/contexts/ToastContext'
+import { type Toast as ToastType } from '@/lib/contexts/ToastContext'
 import { clsx } from 'clsx'
 import {
   AlertCircleIcon,
