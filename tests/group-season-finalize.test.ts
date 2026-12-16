@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => {
     computeLeaderboard: vi.fn(),
     ensureGroupSeason: vi.fn(),
     setGroupSeasonDeadline: vi.fn(),
+    findUnknownBetTeams: vi.fn(),
   }
 })
 
@@ -46,6 +47,10 @@ vi.mock('@/repositories/brazuerao.repository', () => ({
 vi.mock('@/repositories/group-season.repository', () => ({
   ensureGroupSeason: mocks.ensureGroupSeason,
   setGroupSeasonDeadline: mocks.setGroupSeasonDeadline,
+}))
+// The team-name guard has its own tests (tests/bet-team-guard.test.ts).
+vi.mock('@/lib/bet-team-guard', () => ({
+  findUnknownBetTeams: mocks.findUnknownBetTeams,
 }))
 
 import { finalizeGroupSeason } from '@/lib/group-season-finalize'
@@ -103,6 +108,8 @@ describe('finalizeGroupSeason (#5)', () => {
     mocks.tx.$queryRaw.mockImplementation(async () => [
       { id: 'gs1', closedAt: null, deadlineAt: mocks.state.deadlineAt },
     ])
+    // Default: every bet uses known teams, so the guard lets it through.
+    mocks.findUnknownBetTeams.mockResolvedValue([])
     mocks.computeLeaderboard.mockRejectedValue(new Error('boom'))
   })
 
@@ -165,5 +172,62 @@ describe('finalizeGroupSeason (#5)', () => {
     await expect(finalizeGroupSeason('admin', 'g1')).rejects.toThrow('boom')
     expect(mocks.setGroupSeasonDeadline).not.toHaveBeenCalled()
     expect(warnLog).not.toHaveBeenCalled()
+  })
+
+  describe('team-name guard', () => {
+    const unknownProblem = {
+      betId: 'b1',
+      userId: 'u1',
+      groupId: 'g1',
+      unknown: ['Grêmio'],
+    }
+
+    it('checks only this group, against the live table, after closing bets', async () => {
+      await expect(finalizeGroupSeason('admin', 'g1')).rejects.toThrow('boom')
+
+      expect(mocks.findUnknownBetTeams).toHaveBeenCalledTimes(1)
+      expect(mocks.findUnknownBetTeams).toHaveBeenCalledWith(
+        2026,
+        [
+          { position: 1, played: 2, name: 'Flamengo' },
+          { position: 2, played: 2, name: 'Palmeiras' },
+        ],
+        { groupId: 'g1' }
+      )
+      // Phase 1 (closing bets) runs before the guard.
+      expect(
+        mocks.setGroupSeasonDeadline.mock.invocationCallOrder[0]
+      ).toBeLessThan(mocks.findUnknownBetTeams.mock.invocationCallOrder[0])
+    })
+
+    it('refuses with UNKNOWN_TEAMS, does not score and reopens the bets', async () => {
+      mocks.findUnknownBetTeams.mockResolvedValue([unknownProblem])
+
+      await expect(finalizeGroupSeason('admin', 'g1')).rejects.toMatchObject({
+        name: 'GroupSeasonFinalizeError',
+        code: 'UNKNOWN_TEAMS',
+        details: { bets: 1, teams: ['Grêmio'] },
+      })
+
+      expect(mocks.computeLeaderboard).not.toHaveBeenCalled()
+
+      const gsCalls = mocks.tx.groupSeason.update.mock.calls
+      expect(gsCalls).toHaveLength(2) // closes, then reopens
+      expect(gsCalls[1][0].data.deadlineAt).toEqual(FUTURE)
+      expect(warnLog).toHaveBeenCalledWith(
+        `[group-season] finalize g1/2026 failed; bets reopened until ${FUTURE.toISOString()}`
+      )
+    })
+
+    it('skips the guard with allowUnknownTeams', async () => {
+      mocks.findUnknownBetTeams.mockResolvedValue([unknownProblem])
+
+      await expect(
+        finalizeGroupSeason('admin', 'g1', { allowUnknownTeams: true })
+      ).rejects.toThrow('boom')
+
+      expect(mocks.findUnknownBetTeams).not.toHaveBeenCalled()
+      expect(mocks.computeLeaderboard).toHaveBeenCalled()
+    })
   })
 })

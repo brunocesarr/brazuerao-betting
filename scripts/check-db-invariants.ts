@@ -8,7 +8,11 @@
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from '@prisma/client'
 import 'dotenv/config'
-import { normalizeTeamName } from '../utils/team-name.utils'
+import {
+  findBetsWithUnknownTeams,
+  summarizeUnknownTeams,
+  teamNamesOf,
+} from '../utils/bet-teams.utils'
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
@@ -38,26 +42,11 @@ async function checkSingleDefaultBet(): Promise<boolean> {
   return true
 }
 
-/** Team names from Season.teams / Season.finalStandings (objects or strings). */
-const teamNamesOf = (value: unknown): string[] | null => {
-  if (!Array.isArray(value)) return null
-
-  const names = value.flatMap((item) => {
-    if (typeof item === 'string') return item.trim() ? [item] : []
-    if (item && typeof item === 'object') {
-      const { name } = item as { name?: unknown }
-      if (typeof name === 'string' && name.trim()) return [name]
-    }
-    return []
-  })
-
-  return names.length > 0 ? names : null
-}
-
 /**
  * SOFT: every team in Bet.predictions must exist in the season team list.
- * An unknown name scores zero silently, and a season close would freeze
- * that wrong result. Fix by adding an alias in utils/team-name.utils.ts.
+ * An unknown name scores zero silently; the season close refuses to freeze
+ * while ranked bets have one (lib/bet-team-guard.ts). Fix by adding an
+ * alias in utils/team-name.utils.ts.
  */
 async function checkBetTeamNames(): Promise<void> {
   const seasons = await prisma.season.findMany({
@@ -72,33 +61,26 @@ async function checkBetTeamNames(): Promise<void> {
       teamNamesOf(season.finalStandings) ?? teamNamesOf(season.teams)
     if (!names) continue
 
-    const known = new Set(names.map(normalizeTeamName))
     const bets = await prisma.bet.findMany({
       where: { season: season.year },
       select: { id: true, userId: true, groupId: true, predictions: true },
     })
 
-    const problems = bets.flatMap((bet) => {
-      const predictions = Array.isArray(bet.predictions)
-        ? bet.predictions.filter((p): p is string => typeof p === 'string')
-        : []
-      const unknown = predictions.filter(
-        (name) => !known.has(normalizeTeamName(name))
-      )
-      return unknown.length > 0 ? [{ bet, unknown }] : []
-    })
-
+    const problems = findBetsWithUnknownTeams(bets, names)
     if (problems.length === 0) continue
     offending += problems.length
 
     console.warn(
       `[db-check] WARN ${season.year}: ${problems.length} aposta(s) com times ` +
-        'fora da lista da temporada (pontuam zero para esses times).'
+        'fora da lista da temporada (pontuam zero para esses times). ' +
+        `Nomes: ${summarizeUnknownTeams(problems)
+          .map((name) => `"${name}"`)
+          .join(', ')}`
     )
-    problems.slice(0, MAX_REPORTED_BETS).forEach(({ bet, unknown }) => {
+    problems.slice(0, MAX_REPORTED_BETS).forEach((problem) => {
       console.warn(
-        `  - bet ${bet.id} (user ${bet.userId}, group ${bet.groupId ?? 'default'}): ` +
-          unknown.map((name) => `"${name}"`).join(', ')
+        `  - bet ${problem.betId} (user ${problem.userId}, group ${problem.groupId ?? 'default'}): ` +
+          problem.unknown.map((name) => `"${name}"`).join(', ')
       )
     })
   }

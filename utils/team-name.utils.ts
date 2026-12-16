@@ -24,17 +24,31 @@ const baseNormalize = (name: string) =>
  * baseNormalize, so accents/case/hyphens here do not matter. Add an entry
  * when a source (Globo Esporte, SofaScore, spreadsheets) renames a team.
  * Never map two different clubs to the same canonical name.
+ *
+ * `npm run db:check` lists bets with names outside the season list, and the
+ * season close refuses to freeze results while such bets exist
+ * (lib/bet-team-guard.ts): use those reports to extend this list.
  */
 const RAW_TEAM_ALIASES: Record<string, string> = {
+  // Athletico-PR
   'Athletico Paranaense': 'Athletico-PR',
   'Atlético Paranaense': 'Athletico-PR',
+  Athletico: 'Athletico-PR', // SofaScore short name
+  // Atlético-MG / Atlético-GO / América-MG
   'Atlético Mineiro': 'Atlético-MG',
   'Atlético Goianiense': 'Atlético-GO',
   'América Mineiro': 'América-MG',
+  // Bragantino
   'Red Bull Bragantino': 'Bragantino',
   'RB Bragantino': 'Bragantino',
+  // Others with a club suffix/prefix in some sources
   'Vasco da Gama': 'Vasco',
   'Sport Recife': 'Sport',
+  'Clube do Remo': 'Remo',
+  'Ceará SC': 'Ceará',
+  'Fortaleza EC': 'Fortaleza',
+  'EC Vitória': 'Vitória',
+  'Esporte Clube Vitória': 'Vitória',
 }
 
 const TEAM_ALIASES = new Map(

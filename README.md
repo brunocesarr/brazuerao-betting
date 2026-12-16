@@ -63,7 +63,8 @@ api/          rotas de API
 components/     interface por funcionalidade
 services/       regras de negócio (pontuação, classificação, e-mail…)
 repositories/   acesso ao banco (Prisma)
-lib/            integrações, ciclo da temporada, permissões, rate limit
+lib/            integrações, ciclo da temporada, permissões, rate limit, alertas
+utils/          funções puras compartilhadas (nomes de times, checagem de apostas)
 prisma/         schema, migrações e seed
 scripts/        manutenção e importação
 tests/          testes Vitest
@@ -80,6 +81,12 @@ UPCOMING ──1º de jan──► OPEN ──betsCloseAt──► LOCKED ──
 - **Tabela completa:** todos os times com `2 × (n − 1)` jogos. A partir de 1º de janeiro
   do ano seguinte, tolera-se 1 jogo faltando.
 - **Fechamento:** pontua todos os grupos, grava `GroupSeasonResult` e congela `finalStandings`.
+- **Trava de nomes:** antes de congelar, o fechamento confere se todos os times das
+  apostas que entram no ranking existem na tabela final (`lib/bet-team-guard.ts`).
+  Se não existirem, o cron **não fecha** (ação `blocked-unknown-teams`) e envia um
+  alerta com os nomes. Corrija com um apelido (veja abaixo); o próximo cron fecha.
+  O fechamento manual com `force` (ou `allowUnknownTeams`) congela assim mesmo.
+  A finalização manual de um grupo responde `409 UNKNOWN_TEAMS` e reabre os palpites.
 - **Cron:** `GET /api/cron/season`, todo dia às 15:00 UTC (`vercel.json`), com
   `Authorization: Bearer $CRON_SECRET`.
 
@@ -107,7 +114,9 @@ Os palpites são gravados pelo **nome** do time. As comparações usam
 pontuação e resolve **apelidos** (ex.: `Red Bull Bragantino` → `Bragantino`).
 
 **Se uma fonte renomear um time**, acrescente o apelido em `RAW_TEAM_ALIASES`.
-O `npm run db:check` avisa quando há apostas com times fora da lista da temporada.
+Nunca mapeie dois clubes diferentes para o mesmo nome. O `npm run db:check` avisa
+quando há apostas com times fora da lista da temporada, e o fechamento da temporada
+se recusa a congelar enquanto houver.
 
 ## Fonte de dados
 
@@ -119,6 +128,13 @@ O `npm run db:check` avisa quando há apostas com times fora da lista da tempora
 - **Se o GE mudar o layout:** o parser falha com uma mensagem clara, um alerta vai para
   `ALERT_WEBHOOK_URL`, e o fechamento pode ser feito manualmente pelas rotas `/api/admin`.
 
+## Alertas
+
+`lib/alerts.ts` registra no log e envia para `ALERT_WEBHOOK_URL` (Discord, Slack,
+Google Chat ou Mattermost). Alertas repetitivos (ex.: raspagem quebrada) têm limite de
+**1 por hora por chave em todas as instâncias**, com o contador na tabela `RateLimit`
+(`lib/alert-throttle.ts`). Se o banco cair, o limite volta a ser por instância.
+
 ## Deploy (Vercel)
 
 1. Configure as variáveis do `.env.example` no projeto da Vercel.
@@ -128,27 +144,62 @@ O `npm run db:check` avisa quando há apostas com times fora da lista da tempora
 O CI (`.github/workflows/ci.yml`) roda lint, typecheck e testes, e aplica as migrações
 num Postgres limpo seguido do `db:check`.
 
+## Licença
+
+[MIT](./LICENSE).
+
 ````
 `
+
+## 12. `LICENSE` (opcional, modelo MIT)
+
+Troque o nome se o titular do copyright for outro, ou escolha outra licença.
+```text
+MIT License
+
+Copyright (c) 2026 Bruno Cesar
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
 
 ---
 
 ## Para validar
+
 ```bash
-npm run migrate:dev -- --name add_standings_snapshot   # gera a migração oficial (no lugar do SQL manual)
 npm run format:fix && npm run lint && npm run typecheck
 npm test
-npm run db:check                                       # mostra os avisos de nomes, se houver
-````
+npm run db:check   # confira se algum nome real ainda fica de fora
+```
 
-**Pontos a observar:**
+Além dos dois pontos do início, confira:
 
-- **Testes atuais de nomes:** se algum teste esperar o hífen mantido na normalização, ele vai falhar e precisa ser atualizado.
-- **Lista de apelidos:** confira se ela cobre as grafias reais do GE e das suas planilhas antigas. Nunca coloque dois clubes diferentes no mesmo nome final.
-- **Volume de alertas:** o limite de envio é por instância. Numa queda longa, cada instância nova pode mandar um alerta por hora.
+1. **Rotas de admin:** um fechamento manual com `force` continua funcionando (só registra um aviso no log). Para bloquear também nesse caso, passe `allowUnknownTeams: false` na rota.
+2. **Apelidos novos:** "Athletico", "Clube do Remo", "Ceará SC" e os outros acrescentados são prováveis, não confirmados. Confira com o `npm run db:check`.
 
-**Ficou de fora:**
+## O que ficou de fora: ID fixo para os times
 
-- **Trava no fechamento:** a prioridade 1, explicada no início. Se você me passar `lib/season-lifecycle.ts` e `lib/group-season-finalize.ts` completos, colados aqui, eu acrescento a verificação de nomes antes de congelar o resultado.
-- **LICENSE:** depende de você escolher a licença.
-- **ID estável dos times:** a prioridade 6, que é uma mudança maior.
+Plano sugerido, em etapas que não quebram nada:
+
+1. Criar um modelo `Team` (`id`, `slug`, `displayName`) e uma tabela `TeamAlias` com os apelidos.
+2. Acrescentar um campo `predictionIds` em `Bet`, gravando nos dois campos durante a transição, e preencher as apostas antigas com `normalizeTeamName`.
+3. Mudar a pontuação para comparar IDs.
+4. Remover `predictions` e passar `RAW_TEAM_ALIASES` para o banco.
+
+Se quiser, preparo esse plano em migrações e código.
