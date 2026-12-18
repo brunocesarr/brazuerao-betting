@@ -25,6 +25,13 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: `Brazuerao Apostas - ${year}`,
     description: `Bet on the final standings of Brasileirão Serie A ${year}`,
+    applicationName: 'Brazuerão',
+    appleWebApp: {
+      capable: true,
+      title: 'Brazuerão',
+      statusBarStyle: 'black-translucent',
+    },
+    icons: { apple: '/pwa-icon/180' },
   }
 }
 

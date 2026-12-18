@@ -19,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import Link from 'next/link'
+import InviteButtons from './InviteButtons'
 
 interface GroupCardProps {
   group: UserBetGroup
@@ -194,6 +195,10 @@ export default function GroupCard({
             <Settings2 className="h-4 w-4 shrink-0" />
             Gerenciar
           </button>
+        )}
+
+        {isMyGroup && isAdmin && isApproved && (
+          <InviteButtons groupId={group.groupId} groupName={group.name} />
         )}
 
         {!isMyGroup && (

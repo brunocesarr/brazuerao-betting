@@ -3,16 +3,21 @@
 import { EmptyState } from '@/components/leaderboard/EmptyState'
 import ExportGroupPDFDropdown from '@/components/leaderboard/ExportGroupPDFButton'
 import { GroupHistory } from '@/components/leaderboard/GroupHistory'
+import HeadToHeadSection from '@/components/leaderboard/HeadToHeadSection'
 import { InfoCard } from '@/components/leaderboard/InfoCard'
 import LeaderboardFilters from '@/components/leaderboard/LeaderboardFilters'
 import LeaderboardHero, {
   type HeroStatus,
 } from '@/components/leaderboard/LeaderboardHero'
 import { LeaderboardTable } from '@/components/leaderboard/LeaderboardTable'
+import MyRankBar from '@/components/leaderboard/MyRankBar'
 import { PastSeasonBanner } from '@/components/leaderboard/PastSeasonBanner'
 import Podium from '@/components/leaderboard/Podium'
+import RecapShareButton from '@/components/leaderboard/RecapShareButton'
 import { SummaryCards } from '@/components/leaderboard/SummaryCards'
 import { LoadingState } from '@/components/shared/LoadingState'
+import OfflineBanner from '@/components/shared/OfflineBanner'
+import RetryError from '@/components/shared/RetryError'
 import { LocalStorageKeysCache } from '@/constants/local-storage.constants'
 import { useLeaderboard } from '@/lib/contexts/LeaderboardContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
@@ -49,6 +54,8 @@ export default function LeaderboardPage() {
     selectedSeason,
     isPastSeason,
     loading,
+    loadError,
+    retry,
     onChangeSelectedGroup,
     onChangeSelectedSeason,
     getRuleByRuleId,
@@ -178,6 +185,17 @@ export default function LeaderboardPage() {
           isLoading={loading}
         />
 
+        <OfflineBanner />
+
+        {myEntry && !loading && (
+          <MyRankBar
+            entry={myEntry}
+            total={leaderboard.length}
+            leaderScore={leader?.totalScore ?? 0}
+            onJump={jumpToMe}
+          />
+        )}
+
         <LeaderboardFilters
           seasons={seasons}
           season={selectedSeason}
@@ -216,7 +234,12 @@ export default function LeaderboardPage() {
           </div>
         )}
 
-        {!showContent ? (
+        {loadError && !loading ? (
+          <RetryError
+            title="Não foi possível carregar o ranking"
+            onRetry={retry}
+          />
+        ) : !showContent ? (
           !loading && <EmptyState pastSeason={isPastSeason} />
         ) : loading ? (
           <div className="space-y-4" aria-busy="true">
@@ -256,6 +279,35 @@ export default function LeaderboardPage() {
                   getRuleByRuleId={getRuleByRuleId}
                 />
               </>
+            )}
+
+            {/* Bets are secret until they lock: never offer the comparison before. */}
+            {isExpired && leaderboard.length >= 2 && (
+              <HeadToHeadSection
+                key={`${selectedGroup}-${selectedSeason}`}
+                entries={leaderboard}
+                currentUserId={myEntry?.userId}
+              />
+            )}
+
+            {myEntry && selectedGroupInfo?.seasonClosedAt && (
+              <div className="flex flex-col items-stretch gap-3 rounded-2xl border border-yellow-300/30 bg-yellow-300/[0.07] p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    Seu resumo de {selectedSeason}
+                  </p>
+                  <p className="text-xs text-gray-300">
+                    Pódio do grupo, seu melhor e pior palpite, numa imagem para
+                    compartilhar.
+                  </p>
+                </div>
+                <RecapShareButton
+                  groupId={selectedGroup}
+                  groupName={selectedGroupInfo.name}
+                  season={selectedSeason}
+                  userId={myEntry.userId}
+                />
+              </div>
             )}
 
             {username && leaderboard.length > 0 && (

@@ -106,6 +106,9 @@ model BetGroup {
   // Creator (owner) of the group: the only one who can promote/demote admins
   // and delete the group. Null for legacy groups whose creator is unknown.
   createdById         String?
+  // Secret code of the shareable invite link (/join/<code>). Created on demand
+  // by a group manager; rotating it invalidates the old link.
+  inviteCode          String?        @unique
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt @default(now())
 

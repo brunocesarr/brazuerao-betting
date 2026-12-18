@@ -1,5 +1,7 @@
 'use client'
 
+import { useCountdown } from '@/lib/hooks/useCountdown'
+import { useOnlineStatus } from '@/lib/hooks/useOnlineStatus'
 import { cn } from '@/lib/utils'
 import {
   AlertCircle,
@@ -8,6 +10,7 @@ import {
   Lock,
   RotateCcw,
   Save,
+  WifiOff,
 } from 'lucide-react'
 
 interface SaveBarProps {
@@ -19,6 +22,10 @@ interface SaveBarProps {
   canReset: boolean
   targetLabel: string
   deadlineMessage: string
+  /** Moment bets close for the selected group (drives the countdown). */
+  deadline: Date | null
+  /** Unsaved changes are safely stored on this device. */
+  draftSaved: boolean
   onSave: () => void
   onReset: () => void
 }
@@ -33,9 +40,14 @@ export default function SaveBar({
   canReset,
   targetLabel,
   deadlineMessage,
+  deadline,
+  draftSaved,
   onSave,
   onReset,
 }: SaveBarProps) {
+  const countdown = useCountdown(isExpired ? null : deadline)
+  const online = useOnlineStatus()
+
   const status = (() => {
     if (isExpired) {
       return { icon: Lock, text: 'Apostas encerradas', tone: 'text-gray-300' }
@@ -80,7 +92,23 @@ export default function SaveBar({
             <StatusIcon className="h-4 w-4 shrink-0" />
             <span className="min-w-0 truncate">{status.text}</span>
           </p>
+          {hasChanges && draftSaved && !isExpired && (
+            <p className="text-primary-200/80 mt-0.5 flex items-center gap-1 text-xs">
+              <Check className="h-3 w-3" />
+              Rascunho salvo neste aparelho
+            </p>
+          )}
           <p className="mt-0.5 truncate text-xs text-gray-400">
+            {countdown && (
+              <span
+                className={cn(
+                  'font-semibold',
+                  countdown.urgent ? 'text-yellow-200' : 'text-gray-200'
+                )}
+              >
+                Fecha em {countdown.label} ·{' '}
+              </span>
+            )}
             {targetLabel} · {deadlineMessage}
           </p>
         </div>
@@ -100,7 +128,7 @@ export default function SaveBar({
           <button
             type="button"
             onClick={onSave}
-            disabled={!hasChanges || isSaving || isExpired}
+            disabled={!hasChanges || isSaving || isExpired || !online}
             className="btn-primary min-h-11 flex-[2] rounded-xl px-4 py-2.5 whitespace-nowrap sm:flex-none sm:px-8"
           >
             {isSaving ? (
@@ -112,6 +140,11 @@ export default function SaveBar({
               <>
                 <Lock className="h-4 w-4" />
                 Apostas Encerradas
+              </>
+            ) : !online ? (
+              <>
+                <WifiOff className="h-4 w-4" />
+                Sem conexão
               </>
             ) : (
               <>
