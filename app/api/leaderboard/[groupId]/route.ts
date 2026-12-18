@@ -1,4 +1,5 @@
 import { authOptions } from '@/lib/auth'
+import { areBetsRevealed, redactEntries } from '@/lib/bet-visibility'
 import { canViewGroup } from '@/lib/group-access'
 import { resolveSeasonYear } from '@/lib/season'
 import { getLeaderboard } from '@/repositories/brazuerao.repository'
@@ -25,8 +26,19 @@ export async function GET(
     const { searchParams } = new URL(request.url)
     const season = await resolveSeasonYear(searchParams.get('season'))
 
-    const scores = await getLeaderboard(groupId, season)
-    return NextResponse.json(scores)
+    const [scores, revealed] = await Promise.all([
+      getLeaderboard(groupId, season),
+      areBetsRevealed(groupId, season),
+    ])
+
+    // Bets stay secret until the lock: hiding them in the UI is not enough,
+    // the API response itself must not carry other members' picks.
+    return NextResponse.json(
+      redactEntries(scores, session?.user?.id, revealed),
+      {
+        headers: { 'Cache-Control': 'private, no-store' },
+      }
+    )
   } catch (error) {
     console.error('Erro ao buscar classificacão do grupo:', error)
     return NextResponse.json(
