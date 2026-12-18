@@ -135,3 +135,144 @@ export function calculateScore(
     }
   })
 }
+
+// ============================================================================
+// SPECIAL RULES (per group and season): bonus favorite team and kamikaze
+// ============================================================================
+
+/** Synthetic rule ids written after the real rules in a score breakdown. */
+export const SPECIAL_BONUS_RULE_ID = 'SPECIAL_BONUS'
+export const SPECIAL_KAMIKAZE_RULE_ID = 'SPECIAL_KAMIKAZE'
+
+export interface SpecialPickInput {
+  kind: 'BONUS' | 'KAMIKAZE'
+  team: string
+  position: number
+  /** A DENIED bonus pick scores 0 (kamikaze is never audited). */
+  status: 'ACTIVE' | 'DENIED'
+}
+
+/** Which extra rules a group runs in a season, and how they are tuned. */
+export interface SpecialRuleFlags {
+  bonus: boolean
+  kamikaze: boolean
+  /** Points a correct bonus pays; null/undefined = automatic. */
+  bonusPoints?: number | null
+  /** A correct kamikaze is worth this many times the position's points. */
+  kamikazeMultiplier?: number
+  /** Points a wrong kamikaze costs; null/undefined = automatic. */
+  kamikazePenalty?: number | null
+}
+
+export const DEFAULT_KAMIKAZE_MULTIPLIER = 3
+
+/**
+ * Highest point value among the rules + 1: the automatic amount of a correct
+ * bonus and of a wrong kamikaze (3 + 1 = 4 with the default rules). Read from
+ * the season's frozen rules, so it never depends on today's rule table.
+ */
+export function specialRulePoints(rules: BetRuleDBModel[]): number {
+  return Math.max(0, ...rules.map((rule) => rule.points)) + 1
+}
+
+/** The numbers actually in force: customized values over the automatic ones. */
+export function resolveSpecialAmounts(
+  rules: BetRuleDBModel[],
+  flags: Pick<
+    SpecialRuleFlags,
+    'bonusPoints' | 'kamikazeMultiplier' | 'kamikazePenalty'
+  > = {}
+) {
+  const automatic = specialRulePoints(rules)
+  return {
+    bonusPoints: flags.bonusPoints ?? automatic,
+    kamikazeMultiplier: flags.kamikazeMultiplier ?? DEFAULT_KAMIKAZE_MULTIPLIER,
+    kamikazePenalty: flags.kamikazePenalty ?? automatic,
+  }
+}
+
+/**
+ * Points one team earns from an exact hit at its position under the
+ * standard rules (champion, exact position; zones do not count): 3 for the
+ * champion, 2 for another position with the default rules.
+ */
+function exactHitPoints(
+  team: TeamPositionAPIResponse,
+  rules: BetRuleDBModel[],
+  table: TeamPositionAPIResponse[]
+): number {
+  const perfect = calculateScore(
+    table.map((entry) => entry.name),
+    rules,
+    table
+  )
+  const exactRuleIds = new Set(
+    rules
+      .filter((rule) => rule.ruleType !== RuleTypeEnum.zone)
+      .map((rule) => rule.id)
+  )
+  const pointsById = new Map(rules.map((rule) => [rule.id, rule.points]))
+
+  return perfect
+    .filter((entry) => exactRuleIds.has(entry.ruleId))
+    .filter((entry) => entry.teams.some((name) => name === team.name))
+    .reduce((total, entry) => total + (pointsById.get(entry.ruleId) ?? 0), 0)
+}
+
+/**
+ * Score of the extra rules, to be added to the standard score.
+ * - Bonus: favorite team + final position. Right: +bonusPoints (automatic:
+ *   highest rule + 1).
+ * - Kamikaze: an ADDITIONAL delta, always applied on top of the standard
+ *   score whatever the main ranking says. Right: +(multiplier - 1)x the
+ *   points that exact hit pays (with the default multiplier 3 and the
+ *   standard 1x when the main ranking also has the team there, the position
+ *   is worth 3x); wrong: -kamikazePenalty (automatic: highest rule + 1).
+ * "Right" is the exact position only. Picks of a disabled rule are ignored
+ * (kept in the database so turning the rule back on restores them), and no
+ * entry is returned for a rule without a pick. Pure and independent of the
+ * main ranking.
+ */
+export function calculateSpecialScore(
+  picks: SpecialPickInput[],
+  flags: SpecialRuleFlags,
+  rules: BetRuleDBModel[],
+  table: TeamPositionAPIResponse[]
+): ScoreEntryAPIResponse[] {
+  const entries: ScoreEntryAPIResponse[] = []
+  const { bonusPoints, kamikazeMultiplier, kamikazePenalty } =
+    resolveSpecialAmounts(rules, flags)
+
+  const hitOf = (pick: SpecialPickInput) => {
+    const team = table.find((entry) => entry.position === pick.position)
+    return team && normalizeTeamName(pick.team) === keyOf(team) ? team : null
+  }
+
+  const bonus = flags.bonus
+    ? picks.find((pick) => pick.kind === 'BONUS')
+    : undefined
+  if (bonus) {
+    const hit = bonus.status === 'ACTIVE' ? hitOf(bonus) : null
+    entries.push({
+      ruleId: SPECIAL_BONUS_RULE_ID,
+      score: hit ? bonusPoints : 0,
+      teams: hit ? [hit.name] : [],
+    })
+  }
+
+  const kamikaze = flags.kamikaze
+    ? picks.find((pick) => pick.kind === 'KAMIKAZE')
+    : undefined
+  if (kamikaze) {
+    const hit = hitOf(kamikaze)
+    entries.push({
+      ruleId: SPECIAL_KAMIKAZE_RULE_ID,
+      score: hit
+        ? (kamikazeMultiplier - 1) * exactHitPoints(hit, rules, table)
+        : -kamikazePenalty,
+      teams: hit ? [hit.name] : [],
+    })
+  }
+
+  return entries
+}

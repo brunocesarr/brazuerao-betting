@@ -103,7 +103,7 @@ async function groupFingerprint(
   year: number,
   client: Tx = prisma
 ) {
-  const [bets, memberships] = await Promise.all([
+  const [bets, memberships, specialPicks, groupSeason] = await Promise.all([
     client.bet.aggregate({
       where: { groupId, season: year },
       _count: { _all: true },
@@ -114,6 +114,17 @@ async function groupFingerprint(
       _count: { _all: true },
       _max: { updatedAt: true },
     }),
+    // Extra picks (and bonus denials, which touch updatedAt) change scores.
+    client.betSpecialPick.aggregate({
+      where: { groupId, season: year },
+      _count: { _all: true },
+      _max: { updatedAt: true },
+    }),
+    // Its updatedAt moves when the extra rules are switched on or off.
+    client.groupSeason.findUnique({
+      where: { groupId_year: { groupId, year } },
+      select: { updatedAt: true },
+    }),
   ])
 
   return JSON.stringify([
@@ -121,6 +132,9 @@ async function groupFingerprint(
     bets._max.updatedAt?.toISOString() ?? null,
     memberships._count._all,
     memberships._max.updatedAt?.toISOString() ?? null,
+    specialPicks._count._all,
+    specialPicks._max.updatedAt?.toISOString() ?? null,
+    groupSeason?.updatedAt?.toISOString() ?? null,
   ])
 }
 
@@ -249,7 +263,9 @@ async function scoreAndFreeze(
 ): Promise<{ participants: number; closedAt: Date }> {
   for (let attempt = 1; ; attempt++) {
     const fingerprint = await groupFingerprint(groupId, year)
-    const rows = await computeLeaderboard(groupId, year, table)
+    const rows = await computeLeaderboard(groupId, year, table, {
+      includeSpecial: true,
+    })
 
     try {
       const closedAt = new Date()

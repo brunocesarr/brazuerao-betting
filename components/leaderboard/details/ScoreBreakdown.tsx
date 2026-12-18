@@ -1,4 +1,5 @@
 import { type LeaderboardEntry } from '@/types'
+import { withoutSpecialEntries } from '@/utils/special-rules.utils'
 import { ScoreRuleCard } from './ScoreRuleCard'
 
 interface ScoreBreakdownProps {
@@ -17,7 +18,7 @@ export const ScoreBreakdown = ({
       Detalhamento por Regra
     </h2>
 
-    {scoreDetails.score.map((detail) => {
+    {withoutSpecialEntries(scoreDetails.score).map((detail) => {
       const rule = getRuleByRuleId(detail.ruleId)
       return (
         <ScoreRuleCard

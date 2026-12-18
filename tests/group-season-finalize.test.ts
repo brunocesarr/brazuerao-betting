@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
     groupSeason: { findUnique: vi.fn() },
     bet: { aggregate: vi.fn() },
     userBetGroup: { aggregate: vi.fn() },
+    betSpecialPick: { aggregate: vi.fn() },
     $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
   }
   return {
@@ -74,6 +75,7 @@ describe('finalizeGroupSeason (#5)', () => {
     mocks.prisma.groupSeason.findUnique.mockResolvedValue({ closedAt: null })
     mocks.prisma.bet.aggregate.mockResolvedValue(emptyAggregate)
     mocks.prisma.userBetGroup.aggregate.mockResolvedValue(emptyAggregate)
+    mocks.prisma.betSpecialPick.aggregate.mockResolvedValue(emptyAggregate)
     mocks.tx.groupSeason.findUnique.mockResolvedValue({ deadlineAt: FUTURE })
     mocks.tx.betGroup.findUniqueOrThrow.mockResolvedValue({
       deadlineAt: FUTURE,

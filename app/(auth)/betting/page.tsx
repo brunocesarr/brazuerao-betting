@@ -8,6 +8,7 @@ import BettingHeader, {
 import PredictionSummary from '@/components/betting/PredictionSummary'
 import SaveBar from '@/components/betting/SaveBar'
 import SortableTableRow from '@/components/betting/SortableTableRow'
+import SpecialPicksSection from '@/components/betting/SpecialPicksSection'
 import ZoneLegend from '@/components/betting/ZoneLegend'
 import { LoadingState } from '@/components/shared/LoadingState'
 import { Switch } from '@/components/ui/switch'
@@ -80,7 +81,13 @@ interface TeamListInfo {
 }
 
 function BettingContent() {
-  const { userBets, userGroups, isLoading: authLoading, saveMyBet } = useAuth()
+  const {
+    user,
+    userBets,
+    userGroups,
+    isLoading: authLoading,
+    saveMyBet,
+  } = useAuth()
   const {
     season,
     year: seasonYear,
@@ -677,6 +684,14 @@ function BettingContent() {
                 <PredictionSummary predictions={predictions} />
               </aside>
             </div>
+
+            <SpecialPicksSection
+              groups={userGroups}
+              preferredGroupId={selectedGroupId}
+              userId={user?.id}
+              teams={predictions.map((p) => p.teamName)}
+              seasonClosed={isSeasonClosed}
+            />
 
             <SaveBar
               hasChanges={hasChanges}

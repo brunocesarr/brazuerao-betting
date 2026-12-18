@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     userBetGroup: { findMany: vi.fn() },
     bet: { findMany: vi.fn() },
+    betSpecialPick: { findMany: vi.fn() },
   },
 }))
 
@@ -30,6 +31,27 @@ describe('bet-team-guard', () => {
       { groupId: 'g1', userId: 'u2' },
     ])
     mocks.prisma.bet.findMany.mockResolvedValue([])
+    mocks.prisma.betSpecialPick.findMany.mockResolvedValue([])
+  })
+
+  it('also checks the team of extra picks (bonus, kamikaze) of members', async () => {
+    mocks.prisma.betSpecialPick.findMany.mockResolvedValue([
+      { id: 'p1', userId: 'u1', groupId: 'g1', team: 'Flamengo' },
+      { id: 'p2', userId: 'u2', groupId: 'g1', team: 'Time Que Nao Existe' },
+      // not an approved member of g1: ignored
+      { id: 'p3', userId: 'u9', groupId: 'g1', team: 'Outro Inexistente' },
+    ])
+
+    const problems = await findUnknownBetTeams(2026, TABLE)
+
+    expect(problems).toEqual([
+      {
+        betId: 'special:p2',
+        userId: 'u2',
+        groupId: 'g1',
+        unknown: ['Time Que Nao Existe'],
+      },
+    ])
   })
 
   it('skips the check (never blocks) when the table has no team names', async () => {

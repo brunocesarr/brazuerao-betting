@@ -133,3 +133,20 @@ describe('buildComparison', () => {
     expect(legacy.summary.points).toBe(43)
   })
 })
+
+describe('extra rules in the comparison', () => {
+  it('ignores SPECIAL_* score entries: they are not about the ranking positions', () => {
+    const table = [
+      { position: 1, played: 38, name: 'Flamengo' },
+      { position: 2, played: 38, name: 'Palmeiras' },
+    ]
+    const { rows } = buildComparison(['Flamengo', 'Palmeiras'], table, [
+      { ruleId: 'champion', score: 3, teams: ['Flamengo'] },
+      { ruleId: 'SPECIAL_BONUS', score: 4, teams: ['Flamengo'] },
+      { ruleId: 'SPECIAL_KAMIKAZE', score: 6, teams: ['Palmeiras'] },
+    ])
+
+    expect(rows[0]).toMatchObject({ points: 3, ruleIds: ['champion'] })
+    expect(rows[1]).toMatchObject({ points: 0, ruleIds: [] })
+  })
+})

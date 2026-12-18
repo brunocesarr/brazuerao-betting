@@ -14,7 +14,11 @@ const { tx, prismaMock } = vi.hoisted(() => {
 })
 
 vi.mock('@/lib/prisma', () => ({ prisma: prismaMock }))
-vi.mock('@/repositories/group-season.repository', () => ({
+vi.mock('@/repositories/group-season.repository', async (importOriginal) => ({
+  // The pure settings helpers stay real.
+  ...(await importOriginal<
+    typeof import('@/repositories/group-season.repository')
+  >()),
   buildRulesSnapshots: vi.fn(async () => new Map()),
   mirrorLegacyDeadlines: vi.fn(async () => undefined),
   repairLegacyDeadlineDrift: vi.fn(async () => 0),
@@ -82,6 +86,51 @@ describe('rolloverSeason', () => {
       status: 'UPCOMING',
       seasonCreated: true,
       groupsCarriedOver: 2,
+    })
+  })
+
+  it('carries each group extra-rule settings over to the new season', async () => {
+    mockRollover(null)
+    tx.groupSeason.findMany.mockImplementation(async ({ where }) =>
+      where.year === 2026
+        ? [
+            {
+              groupId: 'g1',
+              bonusRuleEnabled: true,
+              kamikazeRuleEnabled: true,
+              bonusPoints: 5,
+              kamikazeMultiplier: 4,
+              kamikazePenalty: 2,
+            },
+            {
+              groupId: 'g2',
+              bonusRuleEnabled: false,
+              kamikazeRuleEnabled: false,
+              bonusPoints: null,
+              kamikazeMultiplier: 3,
+              kamikazePenalty: null,
+            },
+          ]
+        : []
+    )
+
+    await rolloverSeason(2026, { now: DEC_13_2026 })
+
+    const { data } = tx.groupSeason.createMany.mock.calls[0][0]
+    expect(data[0]).toMatchObject({
+      groupId: 'g1',
+      bonusRuleEnabled: true,
+      kamikazeRuleEnabled: true,
+      bonusPoints: 5,
+      kamikazeMultiplier: 4,
+      kamikazePenalty: 2,
+    })
+    expect(data[1]).toMatchObject({
+      groupId: 'g2',
+      bonusRuleEnabled: false,
+      kamikazeMultiplier: 3,
+      bonusPoints: null,
+      kamikazePenalty: null,
     })
   })
 

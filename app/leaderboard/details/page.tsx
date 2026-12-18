@@ -1,5 +1,6 @@
 'use client'
 
+import SpecialLines from '@/components/leaderboard/SpecialLines'
 import { PageHeader } from '@/components/leaderboard/details/PageHeader'
 import { PredictionComparisonTable } from '@/components/leaderboard/details/PredictionComparisonTable'
 import { PredictionsTable } from '@/components/leaderboard/details/PredictionsTable'
@@ -132,6 +133,16 @@ function LeaderboardDetailsContent() {
           scoreDetails={scoreDetails}
           getRuleByRuleId={getRuleByRuleId}
         />
+
+        {scoreDetails.special && (
+          <SpecialLines
+            userId={scoreDetails.userId}
+            groupId={scoreDetails.groupId}
+            season={targetSeason}
+            final={scoreDetails.special.final}
+            lines={scoreDetails.special.lines}
+          />
+        )}
 
         {finalStandings.loading ? (
           <LoadingState message="Carregando classificação final..." />

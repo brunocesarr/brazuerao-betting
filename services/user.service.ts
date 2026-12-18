@@ -7,7 +7,11 @@ import {
 } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
-import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
+import {
+  type CurrentRequestBetGroup,
+  type GroupSpecialSettings,
+  type UserBetGroup,
+} from '@/types/domain'
 
 const API_SOURCE = 'Brazuerao API'
 
@@ -95,7 +99,8 @@ async function createNewBetGroup(
   isPrivate: boolean,
   deadlineAt: Date,
   allowPublicViewing: boolean,
-  rules: string[]
+  rules: string[],
+  special?: GroupSpecialSettings
 ) {
   return withAPIErrorHandling(async () => {
     const { data } = await appBrazuerao.post('/user/groups', {
@@ -105,6 +110,7 @@ async function createNewBetGroup(
       deadlineAt,
       allowPublicViewing,
       rules,
+      ...special,
     })
     return data as UserBetGroup
   }, `${API_SOURCE}/user/groups`)
@@ -138,7 +144,8 @@ async function updateBetGroup(
   challenge: string | null | undefined,
   deadlineAt: Date,
   isPrivate: boolean,
-  allowPublicViewing: boolean
+  allowPublicViewing: boolean,
+  special?: GroupSpecialSettings
 ) {
   return withAPIErrorHandling(async () => {
     const { data } = await appBrazuerao.patch(`/user/groups/${groupId}`, {
@@ -147,6 +154,7 @@ async function updateBetGroup(
       deadlineAt,
       isPrivate,
       allowPublicViewing,
+      ...special,
     })
     return data as UserBetGroup
   }, `${API_SOURCE}/user/groups/${groupId}`)

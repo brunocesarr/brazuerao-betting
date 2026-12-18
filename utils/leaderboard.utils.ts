@@ -6,6 +6,7 @@ import {
 } from '@/constants/leaderboard.constants'
 import { type SeasonRuleAPIResponse } from '@/types/api'
 import { type RuleBet } from '@/types/domain'
+import { withoutSpecialEntries } from '@/utils/special-rules.utils'
 
 const getRuleColorKeyByRuleType = (ruleType?: string): RuleColorKey => {
   switch (ruleType) {
@@ -30,8 +31,10 @@ export const getRuleColors = (ruleType?: string) => {
   return RULE_COLORS[key] || RULE_COLORS.default
 }
 
-export const calculateScoredRules = (score: { score: number }[]): number => {
-  return score.filter((entry) => entry.score > 0).length
+export const calculateScoredRules = (
+  score: { ruleId: string; score: number }[]
+): number => {
+  return withoutSpecialEntries(score).filter((entry) => entry.score > 0).length
 }
 
 /**

@@ -65,6 +65,8 @@ export interface LeaderboardEntry {
   totalScore: number
   score: ScoreEntry[]
   position: number
+  /** Extra rules (bonus, kamikaze); absent when the group has none. */
+  special?: SpecialBreakdown
 }
 
 /**
@@ -110,6 +112,18 @@ export interface UserBetGroup {
    * null/undefined while it is still open.
    */
   seasonClosedAt?: Date | string | null
+  /**
+   * Extra rules in force for the group's active season (they can differ
+   * from season to season and are locked at the deadline).
+   */
+  bonusRuleEnabled?: boolean
+  kamikazeRuleEnabled?: boolean
+  /** null = automatic (highest rule value + 1). */
+  bonusPoints?: number | null
+  /** A correct kamikaze is worth this many times the position's points. */
+  kamikazeMultiplier?: number
+  /** null = automatic (highest rule value + 1). */
+  kamikazePenalty?: number | null
 }
 
 /**
@@ -145,3 +159,79 @@ export interface CurrentRequestBetGroup {
 }
 
 export type GroupTabType = 'my-groups' | 'find-groups'
+
+// ============================================================================
+// SPECIAL PICKS (bonus favorite team and kamikaze, per group and season)
+// ============================================================================
+
+export type SpecialPickKind = 'BONUS' | 'KAMIKAZE'
+
+export interface SpecialPickContest {
+  userId: string
+  username: string
+  reason: string
+  createdAt: string
+}
+
+export interface SpecialPick {
+  id: string
+  userId: string
+  username: string
+  kind: SpecialPickKind
+  team: string
+  position: number
+  /** DENIED: a group admin rejected the bonus pick, it scores 0. */
+  status: 'ACTIVE' | 'DENIED'
+  denyNote: string | null
+  contests: SpecialPickContest[]
+}
+
+/** One extra pick of a member and what it is worth in the ranking. */
+export interface SpecialLine {
+  kind: SpecialPickKind
+  team: string
+  position: number
+  status: 'ACTIVE' | 'DENIED'
+  /** Points it adds (or removes). A projection until `final` is true. */
+  score: number
+  /** Members questioning a bonus pick. */
+  contests: number
+}
+
+export interface SpecialBreakdown {
+  /**
+   * False while the season is open: the lines are a projection and are NOT
+   * part of `totalScore`. True once frozen: they already are.
+   */
+  final: boolean
+  lines: SpecialLine[]
+}
+
+export interface GroupSpecialPicks {
+  season: number
+  /** Who is asking: `canReview` is true for group admins. */
+  viewer: { userId: string; canReview: boolean }
+  flags: { bonus: boolean; kamikaze: boolean }
+  /** Points in force: bonus pays `bonusPoints`; kamikaze is x`kamikazeMultiplier` or -`kamikazePenalty`. */
+  config: {
+    bonusPoints: number
+    kamikazeMultiplier: number
+    kamikazePenalty: number
+  }
+  deadlineAt: string | null
+  closedAt: string | null
+  picks: SpecialPick[]
+}
+
+/**
+ * Extra-rule settings of a group for the active season, as sent to the API.
+ * Any subset: omitted fields stay as they are. `null` points = automatic
+ * (highest rule value + 1).
+ */
+export interface GroupSpecialSettings {
+  bonusRuleEnabled?: boolean
+  kamikazeRuleEnabled?: boolean
+  bonusPoints?: number | null
+  kamikazeMultiplier?: number
+  kamikazePenalty?: number | null
+}

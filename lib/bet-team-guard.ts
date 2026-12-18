@@ -106,7 +106,37 @@ export async function findUnknownBetTeams(
     (bet) => bet.groupId !== null && members.has(`${bet.groupId}:${bet.userId}`)
   )
 
-  return findBetsWithUnknownTeams(ranked, known)
+  // Extra picks (bonus, kamikaze) score by team name too. Only picks of a
+  // rule enabled for that season count: the others are ignored when scoring.
+  const specialPicks = await client.betSpecialPick.findMany({
+    where: {
+      season: year,
+      groupId: groupId ?? { in: groupIds },
+      OR: [
+        {
+          kind: 'BONUS',
+          group: { groupSeasons: { some: { year, bonusRuleEnabled: true } } },
+        },
+        {
+          kind: 'KAMIKAZE',
+          group: {
+            groupSeasons: { some: { year, kamikazeRuleEnabled: true } },
+          },
+        },
+      ],
+    },
+    select: { id: true, userId: true, groupId: true, team: true },
+  })
+  const rankedPicks = specialPicks
+    .filter((pick) => members.has(`${pick.groupId}:${pick.userId}`))
+    .map((pick) => ({
+      id: `special:${pick.id}`,
+      userId: pick.userId,
+      groupId: pick.groupId,
+      predictions: [pick.team],
+    }))
+
+  return findBetsWithUnknownTeams([...ranked, ...rankedPicks], known)
 }
 
 /** Throws UnknownBetTeamsError when any ranked bet has an unknown team. */

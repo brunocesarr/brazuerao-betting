@@ -10,6 +10,8 @@ import {
   buildRulesSnapshots,
   mirrorLegacyDeadlines,
   repairLegacyDeadlineDrift,
+  specialColumnsOf,
+  specialSettingsOf,
 } from '@/repositories/group-season.repository'
 import { type TeamPositionAPIResponse } from '@/types/api'
 import { summarizeUnknownTeams } from '@/utils/bet-teams.utils'
@@ -269,7 +271,7 @@ type Tx = Prisma.TransactionClient | typeof prisma
  * between scoring and writing, the close is retried with fresh data.
  */
 async function scoringFingerprint(year: number, client: Tx = prisma) {
-  const [bets, memberships, groupSeasons] = await Promise.all([
+  const [bets, memberships, groupSeasons, specialPicks] = await Promise.all([
     client.bet.aggregate({
       where: { season: year, groupId: { not: null } },
       _count: { _all: true },
@@ -285,6 +287,12 @@ async function scoringFingerprint(year: number, client: Tx = prisma) {
       _count: { _all: true },
       _max: { updatedAt: true },
     }),
+    // Extra picks (and bonus denials, which touch updatedAt) change scores.
+    client.betSpecialPick.aggregate({
+      where: { season: year },
+      _count: { _all: true },
+      _max: { updatedAt: true },
+    }),
   ])
 
   return JSON.stringify([
@@ -294,6 +302,8 @@ async function scoringFingerprint(year: number, client: Tx = prisma) {
     memberships._max.updatedAt?.toISOString() ?? null,
     groupSeasons._count._all,
     groupSeasons._max.updatedAt?.toISOString() ?? null,
+    specialPicks._count._all,
+    specialPicks._max.updatedAt?.toISOString() ?? null,
   ])
 }
 
@@ -316,7 +326,9 @@ async function scoreSeason(
     CONCURRENCY,
     async (groupSeason) => ({
       groupSeasonId: groupSeason.id,
-      rows: await computeLeaderboard(groupSeason.groupId, year, table),
+      rows: await computeLeaderboard(groupSeason.groupId, year, table, {
+        includeSpecial: true,
+      }),
     })
   )
 
@@ -531,11 +543,21 @@ export async function rolloverSeason(
     const [participants, alreadyCarried] = await Promise.all([
       tx.groupSeason.findMany({
         where: { year: fromYear },
-        select: { groupId: true },
+        select: {
+          groupId: true,
+          bonusRuleEnabled: true,
+          kamikazeRuleEnabled: true,
+          bonusPoints: true,
+          kamikazeMultiplier: true,
+          kamikazePenalty: true,
+        },
       }),
       tx.groupSeason.findMany({ where: { year }, select: { groupId: true } }),
     ])
     const carriedIds = new Set(alreadyCarried.map((row) => row.groupId))
+    const previousSettings = new Map(
+      participants.map((row) => [row.groupId, row])
+    )
     const missing = participants
       .map((row) => row.groupId)
       .filter((groupId) => !carriedIds.has(groupId))
@@ -585,6 +607,9 @@ export async function rolloverSeason(
         year,
         deadlineAt: season.betsCloseAt,
         rulesSnapshot: snapshotsByGroup.get(groupId) ?? [],
+        // Pre-filled from last season; each group may change them until
+        // the new season's deadline.
+        ...specialColumnsOf(specialSettingsOf(previousSettings.get(groupId))),
       })),
       skipDuplicates: true,
     })

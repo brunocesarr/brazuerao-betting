@@ -284,3 +284,11 @@ export function useLeaderboard() {
 export function useLeaderboardSeason(): number | null {
   return useContext(LeaderboardContext)?.selectedSeason ?? null
 }
+
+/** Reloads the ranking being shown (no-op outside the provider). */
+export function useRefreshLeaderboard(): () => void {
+  const context = useContext(LeaderboardContext)
+  return () => {
+    void context?.fetchLeaderboard()
+  }
+}

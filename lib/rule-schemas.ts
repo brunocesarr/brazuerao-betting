@@ -100,3 +100,42 @@ export function normalizeRuleInput(rule: RuleInput): RuleInput {
       : [...rule.ranges].sort((a, b) => a.rangeStart - b.rangeStart)
   return { ...rule, description: rule.description.trim(), ranges }
 }
+
+// ============================================================================
+// EXTRA RULES (bonus favorite team, kamikaze) settings of a group and season
+// ============================================================================
+
+export const KAMIKAZE_MULTIPLIER_MIN = 2
+export const KAMIKAZE_MULTIPLIER_MAX = 10
+export const SPECIAL_POINTS_MAX = 100
+
+/**
+ * Any subset of the settings; omitted keys mean "leave as they are".
+ * `bonusPoints` / `kamikazePenalty` null = automatic (highest rule + 1).
+ */
+export const specialSettingsInputSchema = z.object({
+  bonusRuleEnabled: z.boolean().optional(),
+  kamikazeRuleEnabled: z.boolean().optional(),
+  bonusPoints: z
+    .number()
+    .int()
+    .min(0)
+    .max(SPECIAL_POINTS_MAX)
+    .nullable()
+    .optional(),
+  kamikazeMultiplier: z
+    .number()
+    .int()
+    .min(KAMIKAZE_MULTIPLIER_MIN)
+    .max(KAMIKAZE_MULTIPLIER_MAX)
+    .optional(),
+  kamikazePenalty: z
+    .number()
+    .int()
+    .min(0)
+    .max(SPECIAL_POINTS_MAX)
+    .nullable()
+    .optional(),
+})
+
+export type SpecialSettingsInput = z.infer<typeof specialSettingsInputSchema>
