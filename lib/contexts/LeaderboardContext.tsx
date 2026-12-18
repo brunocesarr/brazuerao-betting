@@ -51,6 +51,10 @@ interface LeaderboardContextType {
   leaderboardOf: LeaderboardOf | null
   username?: string | null
   loading: boolean
+  /** The last load failed (network/server): the page offers a retry. */
+  loadError: boolean
+  /** Repeats whatever failed (groups or ranking). */
+  retry: () => void
   onChangeSelectedGroup: (groupId: string) => void
   onChangeSelectedSeason: (year: number) => void
   /** Shows one group of one season (deep links, e.g. the details page). */
@@ -84,6 +88,7 @@ export function LeaderboardProvider({
   const [groupsSeason, setGroupsSeason] = useState<number | null>(null)
   const [leaderboardOf, setLeaderboardOf] = useState<LeaderboardOf | null>(null)
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState(false)
 
   const selectedSeason = pickedSeason ?? activeYear
   const isPastSeason = selectedSeason !== activeYear
@@ -130,6 +135,7 @@ export function LeaderboardProvider({
       ])
       if (currentRequest !== requestId.current) return
 
+      setLoadError(false)
       setGroups(userGroups)
       setRules(rulesData)
       setGroupsSeason(season)
@@ -147,6 +153,7 @@ export function LeaderboardProvider({
       if (currentRequest === requestId.current) {
         setGroups([])
         setGroupsSeason(season)
+        setLoadError(true)
       }
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
@@ -180,6 +187,7 @@ export function LeaderboardProvider({
       if (leaderboardResult.status === 'rejected') {
         console.error('Failed to fetch leaderboard:', leaderboardResult.reason)
       }
+      setLoadError(leaderboardResult.status === 'rejected')
       if (rulesResult.status === 'rejected') {
         console.error('Failed to fetch season rules:', rulesResult.reason)
       }
@@ -202,6 +210,13 @@ export function LeaderboardProvider({
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
     }
+  }
+
+  const retry = () => {
+    setLoadError(false)
+    // No groups means the first load failed; otherwise only the ranking did.
+    if (groups.length === 0 || !selectedGroup) void loadInitialData()
+    else void fetchLeaderboard()
   }
 
   /** Clears everything (groups differ per season) and loads `year`. */
@@ -259,6 +274,8 @@ export function LeaderboardProvider({
         groupsSeason,
         leaderboardOf,
         loading,
+        loadError,
+        retry,
         getRuleByRuleId,
         username: session?.user.name,
         onChangeSelectedGroup: setSelectedGroup,

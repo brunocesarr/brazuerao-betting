@@ -205,58 +205,62 @@ function LeaderboardTableRowComponent({
         </div>
       </div>
 
-      {/* Mobile */}
-      <div className="p-3 lg:hidden">
-        <div className="flex items-center justify-between gap-3">
-          {player}
-          <div className="shrink-0 text-right">
-            <p className="text-primary-100 text-2xl leading-none font-black tabular-nums">
-              {entry.totalScore}
-            </p>
-            <p className="text-[11px] text-gray-500">pts</p>
-          </div>
-        </div>
+      {/* Mobile: compact row; tap anywhere on it to see the details */}
+      <div className="lg:hidden">
+        <button
+          type="button"
+          onClick={() => onToggle(entry.userId)}
+          aria-expanded={isExpanded}
+          aria-label={`${entry.username}, ${entry.position}º lugar, ${entry.totalScore} pontos. ${isExpanded ? 'Recolher' : 'Ver acertos'}`}
+          className="block min-h-14 w-full p-3 text-left"
+        >
+          <span className="flex items-center justify-between gap-3">
+            {player}
+            <span className="flex shrink-0 items-center gap-2">
+              <span className="text-right">
+                <span className="text-primary-100 block text-2xl leading-none font-black tabular-nums">
+                  {entry.totalScore}
+                </span>
+                <span className="block text-[11px] text-gray-500">pts</span>
+              </span>
+              <ChevronDown
+                className={cn(
+                  'h-4 w-4 text-gray-500 transition-transform',
+                  isExpanded && 'rotate-180'
+                )}
+              />
+            </span>
+          </span>
 
-        {columns.length > 0 && (
-          <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
-            {columns.map((rule) => (
-              <RuleChip key={rule.id} entry={entry} rule={rule} />
-            ))}
+          {columns.length > 0 && (
+            <span className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+              {columns.map((rule) => (
+                <RuleChip key={rule.id} entry={entry} rule={rule} />
+              ))}
+            </span>
+          )}
+        </button>
+
+        {isExpanded && (
+          <div className="flex gap-2 px-3 pb-3">
+            <Link
+              href={detailsHref}
+              className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-white/10"
+            >
+              <Eye className="h-4 w-4" />
+              Detalhes
+            </Link>
+            {canEdit && (
+              <Link
+                href={editHref}
+                className="btn-primary min-h-11 flex-1 rounded-xl px-3 py-2 text-xs"
+              >
+                <Edit2 className="h-4 w-4" />
+                Editar
+              </Link>
+            )}
           </div>
         )}
-
-        <div className="mt-3 flex gap-2">
-          <Link
-            href={detailsHref}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-white/10"
-          >
-            <Eye className="h-4 w-4" />
-            Detalhes
-          </Link>
-          <button
-            type="button"
-            onClick={() => onToggle(entry.userId)}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-200 hover:bg-white/10"
-            aria-expanded={isExpanded}
-          >
-            <ChevronDown
-              className={cn(
-                'h-4 w-4 transition-transform',
-                isExpanded && 'rotate-180'
-              )}
-            />
-            {isExpanded ? 'Recolher' : 'Acertos'}
-          </button>
-          {canEdit && (
-            <Link
-              href={editHref}
-              className="btn-primary flex-1 rounded-xl px-3 py-2 text-xs"
-            >
-              <Edit2 className="h-4 w-4" />
-              Editar
-            </Link>
-          )}
-        </div>
       </div>
 
       {isExpanded && (

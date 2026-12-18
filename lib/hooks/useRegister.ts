@@ -49,7 +49,15 @@ export function useRegister(): UseRegisterReturn {
       })
 
       // Redirect to login
-      router.push('/login?registered=true')
+      // Keep the destination (e.g. an invite link); the login page validates it.
+      const callback = new URLSearchParams(window.location.search).get(
+        'callbackUrl'
+      )
+      router.push(
+        callback
+          ? `/login?registered=true&callbackUrl=${encodeURIComponent(callback)}`
+          : '/login?registered=true'
+      )
     } catch (err) {
       const errorMessage =
         err instanceof Error

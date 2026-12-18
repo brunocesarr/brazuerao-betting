@@ -22,12 +22,14 @@ interface SortableTableRowProps {
   total: number
   disabled: boolean
   moveTeam: (index: number, direction: 'up' | 'down') => void
+  /** Opens the "move to position…" picker for this team. */
+  onPickPosition: (pred: TeamPrediction) => void
   /** Positions gained (+) or lost (-) compared to the saved bet; null hides it. */
   delta?: number | null
 }
 
 const MOVE_BUTTON =
-  'hover:bg-primary-600 hover:border-primary-500 grid h-9 w-8 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-8 sm:w-8'
+  'hover:bg-primary-600 hover:border-primary-500 grid h-11 w-10 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-10 sm:w-10'
 
 function SortableTableRow({
   pred,
@@ -35,6 +37,7 @@ function SortableTableRow({
   total,
   disabled,
   moveTeam,
+  onPickPosition,
   delta = null,
 }: SortableTableRowProps) {
   const {
@@ -118,21 +121,40 @@ function SortableTableRow({
           {...listeners}
           aria-label={`Arrastar ${pred.teamName}, posição ${pred.position}`}
           title="Arraste para reordenar"
-          className="hover:text-primary-300 grid h-10 w-6 shrink-0 cursor-grab touch-none place-items-center rounded-lg text-gray-500 transition-colors hover:bg-white/5 active:cursor-grabbing sm:w-8"
+          className="hover:text-primary-300 grid h-11 w-7 shrink-0 cursor-grab touch-none place-items-center rounded-lg text-gray-500 transition-colors hover:bg-white/5 active:cursor-grabbing sm:w-8"
         >
           <GripVertical className="h-5 w-5" />
         </button>
       )}
 
-      {/* Position */}
-      <span
-        className={cn(
-          'grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-black tabular-nums sm:h-10 sm:w-10 sm:text-base',
-          zone.badge
-        )}
-      >
-        {pred.position}
-      </span>
+      {/* Position (tap to pick a new position) */}
+      {disabled ? (
+        <span
+          className={cn(
+            'grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-black tabular-nums sm:h-10 sm:w-10 sm:text-base',
+            zone.badge
+          )}
+        >
+          {pred.position}
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onPickPosition(pred)}
+          aria-label={`${pred.teamName} está em ${pred.position}º. Escolher outra posição`}
+          title="Mover para a posição…"
+          className="grid h-11 w-9 shrink-0 place-items-center sm:w-10"
+        >
+          <span
+            className={cn(
+              'grid h-8 w-8 place-items-center rounded-lg text-xs font-black tabular-nums ring-white/30 transition-shadow hover:ring-2 sm:h-10 sm:w-10 sm:text-base',
+              zone.badge
+            )}
+          >
+            {pred.position}
+          </span>
+        </button>
+      )}
 
       {/* Team */}
       <TeamCrest src={pred.shieldUrl} name={pred.teamName} size={30} />

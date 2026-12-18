@@ -14,6 +14,11 @@ tabela real e congelado quando a temporada termina.
 - Ranking com pódio, detalhamento por regra, histórico por temporada e exportação em PDF
 - Tabela ao vivo raspada do Globo Esporte, com cache em 3 camadas e alerta de falha
 - Ciclo automático da temporada via cron diário
+- Mobile: seletor "mover para a posição…", rascunho salvo no aparelho, contagem regressiva na barra de salvar, aviso de sem conexão e botão de tentar de novo
+- App instalável (PWA, `app/manifest.ts`) que abre direto em `/betting`
+- Convite por link (`/join/<código>`) com botão de WhatsApp e prévia (Open Graph); o link aprova a entrada na hora, quem foi recusado por um admin continua barrado
+- Comparar duas apostas lado a lado (posições iguais, distância média, maiores diferenças), só depois que as apostas fecham
+- Resumo da temporada em imagem (`/api/groups/<id>/recap`) com pódio, melhor e pior palpite
 - Login por e-mail e senha, rate limit gravado no Postgres e redefinição de senha por e-mail
 
 ## Stack

@@ -1,4 +1,5 @@
 import { RequestStatusEnum } from '@/constants/constants'
+import { generateInviteCode, isValidInviteCode } from '@/lib/group-invite'
 import {
   assertGroupManager,
   assertGroupOwner,
@@ -571,4 +572,127 @@ export const unfollowBetGroup = async (userId: string, groupId: string) => {
     console.error('Unfollowing group error:', error)
     throw error
   }
+}
+
+// ============================================================================
+// INVITE LINKS
+// ============================================================================
+
+export class InviteNotFoundError extends Error {
+  constructor() {
+    super('Invite not found')
+    this.name = 'InviteNotFoundError'
+  }
+}
+
+export class InviteRejectedError extends Error {
+  constructor() {
+    super('Membership was rejected by an administrator')
+    this.name = 'InviteRejectedError'
+  }
+}
+
+/**
+ * Invite code of a group, created on first use. Managers only. With
+ * `rotate`, a new code replaces the old one (the old link stops working).
+ */
+export const getOrCreateInviteCode = async (
+  userId: string,
+  groupId: string,
+  rotate = false
+): Promise<string> => {
+  await assertGroupManager(userId, groupId)
+
+  const group = await prisma.betGroup.findUniqueOrThrow({
+    where: { id: groupId },
+    select: { inviteCode: true },
+  })
+  if (group.inviteCode && !rotate) return group.inviteCode
+
+  const code = generateInviteCode()
+  // Only fill when still empty (two managers clicking at once keep one code).
+  const result = await prisma.betGroup.updateMany({
+    where: rotate ? { id: groupId } : { id: groupId, inviteCode: null },
+    data: { inviteCode: code },
+  })
+  if (result.count === 1) return code
+
+  const current = await prisma.betGroup.findUniqueOrThrow({
+    where: { id: groupId },
+    select: { inviteCode: true },
+  })
+  return current.inviteCode ?? code
+}
+
+/** Public preview of an invite: only what the link card needs. */
+export const getInvitePreview = async (code: string) => {
+  if (!isValidInviteCode(code)) return null
+
+  const group = await prisma.betGroup.findUnique({
+    where: { inviteCode: code },
+    select: {
+      id: true,
+      name: true,
+      challenge: true,
+      _count: {
+        select: {
+          userBetGroups: { where: { requestStatus: { status: 'APPROVED' } } },
+        },
+      },
+    },
+  })
+  if (!group) return null
+
+  return {
+    groupId: group.id,
+    name: group.name,
+    challenge: group.challenge,
+    members: group._count.userBetGroups,
+  }
+}
+
+/**
+ * Joins a group through its invite link. The link is the approval, so the
+ * member is APPROVED right away (a pending request is upgraded). Someone an
+ * administrator rejected is not let back in by the link.
+ */
+export const joinByInviteCode = async (userId: string, code: string) => {
+  if (!isValidInviteCode(code)) throw new InviteNotFoundError()
+
+  const [group, userRole, approved] = await Promise.all([
+    prisma.betGroup.findUnique({
+      where: { inviteCode: code },
+      select: { id: true, name: true },
+    }),
+    prisma.roleGroup.findFirstOrThrow({ where: { name: 'USER' } }),
+    prisma.requestStatus.findFirstOrThrow({ where: { status: 'APPROVED' } }),
+  ])
+  if (!group) throw new InviteNotFoundError()
+
+  const existing = await prisma.userBetGroup.findUnique({
+    where: { groupId_userId: { groupId: group.id, userId } },
+    include: { requestStatus: true },
+  })
+
+  if (existing?.requestStatus.status === 'REJECTED') {
+    throw new InviteRejectedError()
+  }
+
+  if (!existing) {
+    await prisma.userBetGroup.create({
+      data: {
+        groupId: group.id,
+        userId,
+        requestStatusId: approved.id,
+        roleGroupId: userRole.id,
+      },
+    })
+  } else if (existing.requestStatus.status === 'PENDING') {
+    await prisma.userBetGroup.update({
+      where: { groupId_userId: { groupId: group.id, userId } },
+      data: { requestStatusId: approved.id },
+    })
+  }
+
+  return { groupId: group.id, name: group.name }
 }

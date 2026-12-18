@@ -1,8 +1,8 @@
 'use client'
 
+import { useCountdown } from '@/lib/hooks/useCountdown'
 import { cn } from '@/lib/utils'
 import { CalendarClock, Clock, Target, Users } from 'lucide-react'
-import { useEffect, useState } from 'react'
 
 export type BettingStatus = 'open' | 'closed' | 'finished' | 'upcoming'
 
@@ -30,36 +30,6 @@ const STATUS_STYLES: Record<
     chip: 'border-yellow-300/30 bg-yellow-300/10 text-yellow-100',
     dot: 'bg-yellow-300',
   },
-}
-
-const URGENT_MS = 48 * 60 * 60 * 1000
-
-/** Time left until `target`, refreshed every 30 s. */
-function useCountdown(target: Date | null) {
-  const [now, setNow] = useState(() => Date.now())
-
-  useEffect(() => {
-    if (!target) return
-    const id = setInterval(() => setNow(Date.now()), 30_000)
-    return () => clearInterval(id)
-  }, [target])
-
-  if (!target) return null
-  const diff = target.getTime() - now
-  if (diff <= 0) return null
-
-  const days = Math.floor(diff / 86_400_000)
-  const hours = Math.floor((diff % 86_400_000) / 3_600_000)
-  const minutes = Math.floor((diff % 3_600_000) / 60_000)
-
-  const label =
-    days > 0
-      ? `${days}d ${hours}h`
-      : hours > 0
-        ? `${hours}h ${minutes}min`
-        : `${Math.max(minutes, 1)}min`
-
-  return { label, urgent: diff < URGENT_MS }
 }
 
 interface BettingHeaderProps {

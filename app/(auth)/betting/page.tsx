@@ -5,13 +5,23 @@ import BettingEmptyState from '@/components/betting/BettingEmptyState'
 import BettingHeader, {
   type BettingStatus,
 } from '@/components/betting/BettingHeader'
+import PositionPickerDialog from '@/components/betting/PositionPickerDialog'
 import PredictionSummary from '@/components/betting/PredictionSummary'
 import SaveBar from '@/components/betting/SaveBar'
 import SortableTableRow from '@/components/betting/SortableTableRow'
 import SpecialPicksSection from '@/components/betting/SpecialPicksSection'
 import ZoneLegend from '@/components/betting/ZoneLegend'
 import { LoadingState } from '@/components/shared/LoadingState'
+import OfflineBanner from '@/components/shared/OfflineBanner'
+import RetryError from '@/components/shared/RetryError'
 import { Switch } from '@/components/ui/switch'
+import {
+  applyDraftOrder,
+  draftKey,
+  moveToIndex,
+  parseDraft,
+  sameOrder,
+} from '@/lib/bet-draft'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
@@ -110,6 +120,12 @@ function BettingContent() {
   const [betOutdated, setBetOutdated] = useState(false)
   /** The user reordered something in this session (unsaved-changes guard). */
   const [touched, setTouched] = useState(false)
+  /** Loading the team list / bet failed (shows a retry button). */
+  const [loadFailed, setLoadFailed] = useState(false)
+  /** Team being moved through the position picker. */
+  const [pickerPred, setPickerPred] = useState<TeamPrediction | null>(null)
+  /** Unsaved order is stored on this device. */
+  const [draftSaved, setDraftSaved] = useState(false)
 
   const { isExpired: isGroupExpired, deadline } = useBetDeadline(
     selectedGroupId,
@@ -134,6 +150,12 @@ function BettingContent() {
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
     })
+  )
+
+  const currentDraftKey = draftKey(
+    user?.id,
+    seasonYear,
+    saveForAll ? null : selectedGroupId
   )
 
   const hasChanges = useMemo(() => {
@@ -200,6 +222,40 @@ function BettingContent() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [touched, hasChanges])
 
+  // Autosave: keep the unsaved order on this device so a dropped connection or
+  // an accidental reload does not lose a 20-team table. Cleared on save/reset.
+  useEffect(() => {
+    if (isExpired || isLoadingBet) return
+    const timer = setTimeout(() => {
+      try {
+        if (touched && hasChanges) {
+          window.localStorage.setItem(
+            currentDraftKey,
+            JSON.stringify({
+              teams: predictions.map((p) => p.teamName),
+              savedAt: Date.now(),
+            })
+          )
+          setDraftSaved(true)
+        } else if (!hasChanges) {
+          window.localStorage.removeItem(currentDraftKey)
+          setDraftSaved(false)
+        }
+      } catch {
+        // Storage full or blocked (private mode): the draft is best-effort.
+        setDraftSaved(false)
+      }
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [
+    predictions,
+    touched,
+    hasChanges,
+    isExpired,
+    isLoadingBet,
+    currentDraftKey,
+  ])
+
   const initializeBettingData = useCallback(() => {
     const mostRecentBet = getMostRecentBet(userBets)
     const mostRecentGroup = getMostRecentGroup()
@@ -261,14 +317,57 @@ function BettingContent() {
         const shouldShowPredictions =
           !isExpired || !!userBet || saveForAll || (!saveForAll && !groupId)
 
-        setPredictions(shouldShowPredictions ? predictions : [])
+        // Restore an unsaved draft from this device, if it still matches the
+        // current team list and differs from what is saved.
+        let shown = predictions
+        let restored = false
+        if (shouldShowPredictions && !isExpired) {
+          const key = draftKey(
+            user?.id,
+            seasonYear,
+            saveForAll ? null : groupId
+          )
+          try {
+            const draft = parseDraft(
+              window.localStorage.getItem(key),
+              Date.now()
+            )
+            const applied = draft && applyDraftOrder(predictions, draft.teams)
+            if (
+              applied &&
+              !sameOrder(
+                applied.map((p) => p.teamName),
+                predictions.map((p) => p.teamName)
+              )
+            ) {
+              shown = applied
+              restored = true
+            } else if (draft) {
+              window.localStorage.removeItem(key)
+            }
+          } catch {
+            // Corrupt or blocked storage: ignore the draft.
+          }
+        }
+
+        setLoadFailed(false)
+        setPredictions(shouldShowPredictions ? shown : [])
         setSavedPredictions(userBet ? predictions : [])
+        setTouched(restored)
+        setDraftSaved(restored)
+        if (restored) {
+          showToast({
+            message: 'Rascunho restaurado. Revise e salve a aposta.',
+            type: 'info',
+          })
+        }
       } catch (error) {
         console.error('Failed to load predictions:', error)
         showToast({
           message: 'Erro ao carregar previsões',
           type: 'error',
         })
+        setLoadFailed(true)
         setTeamListInfo(null)
         setBetOutdated(false)
         setPredictions([])
@@ -277,7 +376,7 @@ function BettingContent() {
         setIsLoadingBet(false)
       }
     },
-    [userBets, isExpired, saveForAll, showToast]
+    [userBets, isExpired, saveForAll, showToast, user?.id, seasonYear]
   )
 
   const findUserBet = (bets: UserBetAPIResponse[], groupId: string | null) => {
@@ -371,12 +470,31 @@ function BettingContent() {
     [predictions.length, isExpired]
   )
 
+  /** "Move to position…" picker: jumps a team straight to `position`. */
+  const moveTeamToPosition = useCallback(
+    (position: number) => {
+      if (isExpired || !pickerPred) return
+      const from = predictions.findIndex((p) => p.teamId === pickerPred.teamId)
+      setPickerPred(null)
+      if (from === -1 || position - 1 === from) return
+      setTouched(true)
+      setPredictions((items) => moveToIndex(items, from, position - 1))
+    },
+    [isExpired, pickerPred, predictions]
+  )
+
   /** Back to the last saved bet. */
   const resetChanges = useCallback(() => {
     if (isExpired || savedPredictions.length === 0) return
     setPredictions(savedPredictions)
     setTouched(false)
-  }, [isExpired, savedPredictions])
+    setDraftSaved(false)
+    try {
+      window.localStorage.removeItem(currentDraftKey)
+    } catch {
+      // ignore
+    }
+  }, [isExpired, savedPredictions, currentDraftKey])
 
   const handleSubmit = async () => {
     if (isExpired) return
@@ -412,6 +530,12 @@ function BettingContent() {
         setSavedPredictions(predictions)
         setBetOutdated(false)
         setTouched(false)
+        setDraftSaved(false)
+        try {
+          window.localStorage.removeItem(currentDraftKey)
+        } catch {
+          // ignore
+        }
       }
     } catch (error) {
       console.error('Failed to save bet:', error)
@@ -525,6 +649,8 @@ function BettingContent() {
           targetLabel={targetLabel}
         />
 
+        <OfflineBanner />
+
         {/* Group Selection */}
         {userGroups.length > 1 && (
           <section
@@ -577,7 +703,15 @@ function BettingContent() {
           />
         )}
 
+        {!isLoadingBet && loadFailed && (
+          <RetryError
+            title="Não foi possível carregar sua aposta"
+            onRetry={() => loadPredictions(selectedGroupId)}
+          />
+        )}
+
         {!isLoadingBet &&
+          !loadFailed &&
           predictions.length === 0 &&
           !(teamsUnavailable && !isExpired) &&
           emptyStateByDeadlineExpired()}
@@ -634,8 +768,8 @@ function BettingContent() {
                       ) : (
                         <>
                           Arraste pela alça
-                          <GripVertical className="text-primary-300 h-4 w-4" />
-                          ou use as setas
+                          <GripVertical className="text-primary-300 h-4 w-4" />,
+                          use as setas ou toque no número
                         </>
                       )}
                     </p>
@@ -667,6 +801,7 @@ function BettingContent() {
                             total={predictions.length}
                             disabled={isExpired}
                             moveTeam={moveTeam}
+                            onPickPosition={setPickerPred}
                             delta={
                               hasSavedBet && savedPosition !== undefined
                                 ? savedPosition - pred.position
@@ -693,6 +828,13 @@ function BettingContent() {
               seasonClosed={isSeasonClosed}
             />
 
+            <PositionPickerDialog
+              pred={pickerPred}
+              total={predictions.length}
+              onPick={moveTeamToPosition}
+              onClose={() => setPickerPred(null)}
+            />
+
             <SaveBar
               hasChanges={hasChanges}
               changedCount={changedCount}
@@ -702,6 +844,8 @@ function BettingContent() {
               canReset={canReset}
               targetLabel={targetLabel}
               deadlineMessage={deadlineMessage()}
+              deadline={deadline}
+              draftSaved={draftSaved}
               onSave={handleSubmit}
               onReset={resetChanges}
             />
