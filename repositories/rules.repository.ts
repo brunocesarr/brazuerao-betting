@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { BetRuleDBModel } from '@/types/entities'
+import { type BetRuleDBModel } from '@/types/entities'
 
 // MARK: - Rules
 export const getAllBetRules = async (): Promise<BetRuleDBModel[]> => {
@@ -27,7 +27,7 @@ export const getAllBetRulesByGroupId = async (
   try {
     const rules = await prisma.scoringRuleBetGroup.findMany({
       where: {
-        groupId: groupId,
+        groupId,
       },
       include: {
         scoringRule: {},

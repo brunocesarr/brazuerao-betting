@@ -1,7 +1,7 @@
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { getAllGroups } from '@/repositories/brazuerao.repository'
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import { getServerSession } from 'next-auth'
 import { NextResponse } from 'next/server'
 

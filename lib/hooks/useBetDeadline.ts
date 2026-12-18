@@ -1,4 +1,4 @@
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import { useEffect, useMemo, useState } from 'react'
 
 /** setTimeout overflows above 2^31 - 1 ms (~24.8 days). */

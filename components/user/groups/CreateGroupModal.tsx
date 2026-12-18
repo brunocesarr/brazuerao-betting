@@ -4,19 +4,25 @@ import { formatPoints, getRuleMeta } from '@/components/rules/rules.utils'
 import DatePickerButton from '@/components/shared/DatePickerButton'
 import { Switch } from '@/components/ui/switch'
 import { useSeason } from '@/lib/contexts/SeasonContext'
+import {
+  KAMIKAZE_MULTIPLIER_MAX,
+  KAMIKAZE_MULTIPLIER_MIN,
+  SPECIAL_POINTS_MAX,
+} from '@/lib/rule-schemas'
 import { cn } from '@/lib/utils'
 import { getAllBetRules } from '@/services/brazuerao.service'
 import {
   getGroupRuleSettings,
   type GroupRuleSettings,
 } from '@/services/rules-admin.service'
-import { RuleBet, UserBetGroup } from '@/types/domain'
+import { type RuleBet, type UserBetGroup } from '@/types/domain'
 import {
   CalendarClock,
   Check,
   Eye,
   Gift,
   Globe,
+  Heart,
   History,
   Lightbulb,
   Loader2,
@@ -24,6 +30,7 @@ import {
   Sparkles,
   Trophy,
   X,
+  Zap,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
@@ -37,6 +44,12 @@ interface GroupFormData {
   isPrivate: boolean
   deadlineAt: Date
   allowPublicViewing: boolean
+  bonusRuleEnabled: boolean
+  kamikazeRuleEnabled: boolean
+  /** null = automatic (highest rule value + 1). */
+  bonusPoints: number | null
+  kamikazeMultiplier: number
+  kamikazePenalty: number | null
   selectedRules: string[]
 }
 
@@ -174,6 +187,11 @@ export default function CreateEditGroupModal({
         isPrivate: existingGroup.isPrivate,
         deadlineAt: new Date(existingGroup.deadlineAt),
         allowPublicViewing: existingGroup.allowPublicViewing,
+        bonusRuleEnabled: existingGroup.bonusRuleEnabled ?? false,
+        kamikazeRuleEnabled: existingGroup.kamikazeRuleEnabled ?? false,
+        bonusPoints: existingGroup.bonusPoints ?? null,
+        kamikazeMultiplier: existingGroup.kamikazeMultiplier ?? 3,
+        kamikazePenalty: existingGroup.kamikazePenalty ?? null,
         selectedRules: ruleSettings?.ruleIds ?? defaultRules,
       }
     }
@@ -184,6 +202,11 @@ export default function CreateEditGroupModal({
       isPrivate: false,
       deadlineAt: new Date(),
       allowPublicViewing: true,
+      bonusRuleEnabled: false,
+      kamikazeRuleEnabled: false,
+      bonusPoints: null,
+      kamikazeMultiplier: 3,
+      kamikazePenalty: null,
       selectedRules: defaultRules,
     }
   }, [isEditMode, existingGroup, defaultRules, ruleSettings])
@@ -311,6 +334,11 @@ export default function CreateEditGroupModal({
       isPrivate: formData.isPrivate,
       deadlineAt: formData.deadlineAt,
       allowPublicViewing: formData.allowPublicViewing,
+      bonusRuleEnabled: formData.bonusRuleEnabled,
+      kamikazeRuleEnabled: formData.kamikazeRuleEnabled,
+      bonusPoints: formData.bonusPoints,
+      kamikazeMultiplier: formData.kamikazeMultiplier,
+      kamikazePenalty: formData.kamikazePenalty,
     }
 
     // Defaults are always on; in edit mode skip rules if they never loaded.
@@ -365,6 +393,20 @@ export default function CreateEditGroupModal({
   const submitButtonText = isEditMode ? 'Salvar alterações' : 'Criar grupo'
   const deadlineInFuture = formData.deadlineAt.getTime() > Date.now()
   const checkedCount = sortedRules.filter(isRuleChecked).length
+  /** Highest rule value + 1: what the extra rules pay or cost. */
+  const extraPoints =
+    Math.max(0, ...sortedRules.filter(isRuleChecked).map((r) => r.points)) + 1
+  /**
+   * Extra rules are per season and lock at the deadline already saved (an
+   * edit of the deadline in this same form does not reopen them).
+   */
+  const bonusShown = formData.bonusPoints ?? extraPoints
+  const penaltyShown = formData.kamikazePenalty ?? extraPoints
+  const extrasLocked =
+    isEditMode &&
+    !!existingGroup &&
+    (!!existingGroup.seasonClosedAt ||
+      new Date(existingGroup.deadlineAt).getTime() <= Date.now())
   const rulesChanged =
     isEditMode &&
     !!ruleSettings &&
@@ -746,6 +788,92 @@ export default function CreateEditGroupModal({
               )}
             </FormSection>
 
+            {/* 5. Extra rules (per season) */}
+            <FormSection
+              step={5}
+              title={`Regras extras · temporada ${seasonYear}`}
+              hint="Opcionais"
+            >
+              <ExtraRuleSwitch
+                id="bonus-rule"
+                icon={Heart}
+                title="Bônus: time do coração"
+                description={`Cada apostador escolhe seu time do coração e a posição final dele. Acertou: +${bonusShown} pontos. O grupo pode contestar e os administradores podem negar escolhas que não sejam de boa-fé.`}
+                checked={formData.bonusRuleEnabled}
+                disabled={extrasLocked}
+                onChange={(checked) => updateField('bonusRuleEnabled', checked)}
+              >
+                <PointsField
+                  id="bonus-points"
+                  label="Pontos do bônus"
+                  value={formData.bonusPoints}
+                  automatic={extraPoints}
+                  disabled={extrasLocked}
+                  onChange={(value) => updateField('bonusPoints', value)}
+                />
+              </ExtraRuleSwitch>
+              <ExtraRuleSwitch
+                id="kamikaze-rule"
+                icon={Zap}
+                title="Kamikaze"
+                description={`Opcional para cada apostador: escolhe um time e a posição final. Acertou: a pontuação dessa posição vale ${formData.kamikazeMultiplier}×. Errou: perde ${penaltyShown} pontos. Somado à pontuação normal.`}
+                checked={formData.kamikazeRuleEnabled}
+                disabled={extrasLocked}
+                onChange={(checked) =>
+                  updateField('kamikazeRuleEnabled', checked)
+                }
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label
+                    htmlFor="kamikaze-multiplier"
+                    className="block text-xs text-gray-400"
+                  >
+                    Multiplicador ao acertar
+                    <select
+                      id="kamikaze-multiplier"
+                      value={formData.kamikazeMultiplier}
+                      disabled={extrasLocked}
+                      onChange={(event) =>
+                        updateField(
+                          'kamikazeMultiplier',
+                          Number(event.target.value)
+                        )
+                      }
+                      className="focus:ring-primary-400 mt-1 h-10 w-full rounded-xl border border-white/15 bg-white/5 px-3 text-sm text-white outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {Array.from(
+                        {
+                          length:
+                            KAMIKAZE_MULTIPLIER_MAX -
+                            KAMIKAZE_MULTIPLIER_MIN +
+                            1,
+                        },
+                        (_, index) => KAMIKAZE_MULTIPLIER_MIN + index
+                      ).map((multiplier) => (
+                        <option key={multiplier} value={multiplier}>
+                          {multiplier}×
+                          {multiplier === 3 ? ' (triplicada, padrão)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <PointsField
+                    id="kamikaze-penalty"
+                    label="Pontos perdidos ao errar"
+                    value={formData.kamikazePenalty}
+                    automatic={extraPoints}
+                    disabled={extrasLocked}
+                    onChange={(value) => updateField('kamikazePenalty', value)}
+                  />
+                </div>
+              </ExtraRuleSwitch>
+              <p className="text-xs text-gray-400">
+                {extrasLocked
+                  ? 'O prazo desta temporada já passou: as regras extras só podem mudar na próxima temporada.'
+                  : 'Valem só para esta temporada e podem ser alteradas até o prazo das apostas. Em uma nova temporada, você escolhe de novo.'}
+              </p>
+            </FormSection>
+
             {/* Tip */}
             <div className="border-primary-400/20 bg-primary-500/[0.07] text-primary-50 flex gap-3 rounded-2xl border p-4 text-sm">
               <Lightbulb className="text-primary-300 mt-0.5 h-5 w-5 shrink-0" />
@@ -828,6 +956,104 @@ function FormSection({
       </div>
       {children}
     </section>
+  )
+}
+
+function ExtraRuleSwitch({
+  id,
+  icon: Icon,
+  title,
+  description,
+  checked,
+  disabled,
+  onChange,
+  children,
+}: {
+  id: string
+  icon: typeof Heart
+  title: string
+  description: string
+  checked: boolean
+  disabled: boolean
+  onChange: (checked: boolean) => void
+  /** Customization fields, shown while the rule is on. */
+  children?: React.ReactNode
+}) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
+      <label
+        htmlFor={id}
+        className={cn(
+          'flex items-start justify-between gap-4',
+          disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+        )}
+      >
+        <span className="flex items-start gap-3">
+          <Icon className="text-primary-300 mt-0.5 h-5 w-5 shrink-0" />
+          <span>
+            <span className="block text-sm font-semibold text-white">
+              {title}
+            </span>
+            <span className="block text-xs text-gray-400">{description}</span>
+          </span>
+        </span>
+        <Switch
+          id={id}
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={onChange}
+          className="data-[state=checked]:bg-primary-500 data-[state=unchecked]:bg-white/20"
+        />
+      </label>
+      {checked && children && (
+        <div className="mt-4 border-t border-white/10 pt-4">{children}</div>
+      )}
+    </div>
+  )
+}
+
+/** Whole points 0 to 100; empty = automatic (highest rule value + 1). */
+function PointsField({
+  id,
+  label,
+  value,
+  automatic,
+  disabled,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: number | null
+  automatic: number
+  disabled: boolean
+  onChange: (value: number | null) => void
+}) {
+  return (
+    <label htmlFor={id} className="block text-xs text-gray-400">
+      {label}
+      <input
+        id={id}
+        type="number"
+        inputMode="numeric"
+        min={0}
+        max={SPECIAL_POINTS_MAX}
+        step={1}
+        value={value ?? ''}
+        placeholder={`Automático (${automatic})`}
+        disabled={disabled}
+        onChange={(event) => {
+          const raw = event.target.value
+          if (raw === '') return onChange(null)
+          const parsed = Math.trunc(Number(raw))
+          onChange(
+            Number.isFinite(parsed)
+              ? Math.min(SPECIAL_POINTS_MAX, Math.max(0, parsed))
+              : null
+          )
+        }}
+        className="focus:ring-primary-400 mt-1 h-10 w-full rounded-xl border border-white/15 bg-white/5 px-3 text-sm text-white outline-none placeholder:text-gray-500 focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60"
+      />
+    </label>
   )
 }
 

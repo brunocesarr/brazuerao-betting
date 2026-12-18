@@ -21,9 +21,9 @@ import {
   DefaultBetNotFoundError,
   updateGroupIdForDefaultUserBet,
 } from '@/repositories/user-bet.repository'
-import { UserBetAPIResponse } from '@/types/api'
+import { type UserBetAPIResponse } from '@/types/api'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 
 const MAX_TEAMS = 30

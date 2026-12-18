@@ -1,4 +1,8 @@
-import { LeaderboardEntry, RuleBet, ScoreEntry } from '@/types/domain'
+import {
+  type LeaderboardEntry,
+  type RuleBet,
+  type ScoreEntry,
+} from '@/types/domain'
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 
@@ -116,7 +120,7 @@ export function generateGroupPredictionsPDF(data: GroupPDFData): void {
       ...sortedLeaderboard.map((entry) => {
         // Truncate long usernames
         return entry.username.length > 12
-          ? entry.username.substring(0, 10) + '...'
+          ? `${entry.username.substring(0, 10)}...`
           : entry.username
       }),
     ]
@@ -130,7 +134,7 @@ export function generateGroupPredictionsPDF(data: GroupPDFData): void {
           const team = entry.predictions[position]
           if (team) {
             // Truncate long team names
-            return team.length > 15 ? team.substring(0, 13) + '...' : team
+            return team.length > 15 ? `${team.substring(0, 13)}...` : team
           }
           return '-'
         }),
@@ -320,7 +324,7 @@ export function generateGroupPredictionsPDF(data: GroupPDFData): void {
     doc.text(`Página ${i} de ${totalPages}`, pageWidth / 2, pageHeight - 10, {
       align: 'center',
     })
-    doc.text('Brazuerao © ' + new Date().getFullYear(), 14, pageHeight - 10)
+    doc.text(`Brazuerao © ${new Date().getFullYear()}`, 14, pageHeight - 10)
   }
 
   const fileName = `${data.groupName.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.pdf`
@@ -430,7 +434,7 @@ export function generatePredictionsComparisonPDF(data: GroupPDFData): void {
     const userScores = sortedLeaderboard.map((entry) => {
       const username =
         entry.username.length > 20
-          ? entry.username.substring(0, 20) + '...'
+          ? `${entry.username.substring(0, 20)}...`
           : entry.username
       return `${username}`
     })
@@ -537,7 +541,7 @@ export function generatePredictionsComparisonPDF(data: GroupPDFData): void {
     doc.text(`Página ${i} de ${totalPages}`, pageWidth / 2, pageHeight - 10, {
       align: 'center',
     })
-    doc.text('Brazuerao © ' + new Date().getFullYear(), 14, pageHeight - 10)
+    doc.text(`Brazuerao © ${new Date().getFullYear()}`, 14, pageHeight - 10)
   }
 
   const fileName = `${data.groupName.replace(/\s+/g, '_')}_previsoes_${new Date().toISOString().split('T')[0]}.pdf`

@@ -5,7 +5,7 @@ import {
   RuleNotFoundError,
   updateScoringRule,
 } from '@/repositories/rule-admin.repository'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 

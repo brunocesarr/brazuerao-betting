@@ -1,3 +1,4 @@
+import { findUnknownBetTeams } from '@/lib/bet-team-guard'
 import { assertGroupManager } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeason } from '@/lib/season'
@@ -11,7 +12,8 @@ import {
   ensureGroupSeason,
   setGroupSeasonDeadline,
 } from '@/repositories/group-season.repository'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { summarizeUnknownTeams } from '@/utils/bet-teams.utils'
 import { Prisma } from '@prisma/client'
 
 /**
@@ -23,10 +25,10 @@ import { Prisma } from '@prisma/client'
  * the leaderboard and history read the frozen results. The league-wide
  * season close skips groups finalized here, unless it is forced.
  *
- * Two phases: (1) close bets so nothing changes while scoring, (2) score and
- * freeze. If phase 2 fails for good, phase 1 is undone (the previous
- * deadline is restored) unless someone else finalized the group or changed
- * its deadline in the meantime.
+ * Two phases: (1) close bets so nothing changes while scoring, (2) check
+ * team names, score and freeze. If phase 2 fails for good, phase 1 is
+ * undone (the previous deadline is restored) unless someone else finalized
+ * the group or changed its deadline in the meantime.
  *
  * Deadlines are only written through `setGroupSeasonDeadline`, which updates
  * GroupSeason (source of truth) and mirrors the legacy BetGroup column in
@@ -37,7 +39,11 @@ import { Prisma } from '@prisma/client'
 type Tx = Prisma.TransactionClient | typeof prisma
 
 export type FinalizeErrorCode =
-  'SEASON_NOT_STARTED' | 'ALREADY_FINALIZED' | 'NO_TABLE' | 'TABLE_INCOMPLETE'
+  | 'SEASON_NOT_STARTED'
+  | 'ALREADY_FINALIZED'
+  | 'NO_TABLE'
+  | 'TABLE_INCOMPLETE'
+  | 'UNKNOWN_TEAMS'
 
 /** Expected business errors; the route maps them to 409 with `code`. */
 export class GroupSeasonFinalizeError extends Error {
@@ -66,8 +72,19 @@ export interface FinalizeGroupSeasonResult {
   partialTable: boolean
 }
 
+export interface FinalizeGroupSeasonOptions {
+  /** Finalize with a table that is not complete yet. */
+  force?: boolean
+  /**
+   * Freeze even if some members' bets have team names outside the table
+   * (they score zero for those teams). Off by default.
+   */
+  allowUnknownTeams?: boolean
+}
+
 const MAX_ATTEMPTS = 3
 const TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 }
+const MAX_LISTED_UNKNOWN_NAMES = 5
 
 class StaleScoringError extends Error {}
 
@@ -86,7 +103,7 @@ async function groupFingerprint(
   year: number,
   client: Tx = prisma
 ) {
-  const [bets, memberships] = await Promise.all([
+  const [bets, memberships, specialPicks, groupSeason] = await Promise.all([
     client.bet.aggregate({
       where: { groupId, season: year },
       _count: { _all: true },
@@ -97,6 +114,17 @@ async function groupFingerprint(
       _count: { _all: true },
       _max: { updatedAt: true },
     }),
+    // Extra picks (and bonus denials, which touch updatedAt) change scores.
+    client.betSpecialPick.aggregate({
+      where: { groupId, season: year },
+      _count: { _all: true },
+      _max: { updatedAt: true },
+    }),
+    // Its updatedAt moves when the extra rules are switched on or off.
+    client.groupSeason.findUnique({
+      where: { groupId_year: { groupId, year } },
+      select: { updatedAt: true },
+    }),
   ])
 
   return JSON.stringify([
@@ -104,6 +132,9 @@ async function groupFingerprint(
     bets._max.updatedAt?.toISOString() ?? null,
     memberships._count._all,
     memberships._max.updatedAt?.toISOString() ?? null,
+    specialPicks._count._all,
+    specialPicks._max.updatedAt?.toISOString() ?? null,
+    groupSeason?.updatedAt?.toISOString() ?? null,
   ])
 }
 
@@ -195,6 +226,34 @@ async function reopenBets(
   }, TX_OPTIONS)
 }
 
+/**
+ * Team-name guard for this group. Runs after phase 1 (bets are closed, so
+ * nothing changes under it); a failure here reopens the bets.
+ */
+async function assertGroupBetTeamsKnown(
+  groupId: string,
+  year: number,
+  table: TeamPositionAPIResponse[]
+) {
+  const problems = await findUnknownBetTeams(year, table, { groupId })
+  if (problems.length === 0) return
+
+  const names = summarizeUnknownTeams(problems)
+  const listed = names
+    .slice(0, MAX_LISTED_UNKNOWN_NAMES)
+    .map((name) => `"${name}"`)
+    .join(', ')
+
+  throw new GroupSeasonFinalizeError(
+    'UNKNOWN_TEAMS',
+    `${problems.length} palpite(s) deste grupo têm time(s) que não estão na ` +
+      `tabela do Brasileirão ${year}: ${listed}` +
+      `${names.length > MAX_LISTED_UNKNOWN_NAMES ? ', …' : ''}. ` +
+      'Esses times pontuariam zero. Avise o administrador do site antes de finalizar.',
+    { bets: problems.length, teams: names }
+  )
+}
+
 /** Phase 2: score outside the transaction (heavy), verify and write inside. */
 async function scoreAndFreeze(
   userId: string,
@@ -204,7 +263,9 @@ async function scoreAndFreeze(
 ): Promise<{ participants: number; closedAt: Date }> {
   for (let attempt = 1; ; attempt++) {
     const fingerprint = await groupFingerprint(groupId, year)
-    const rows = await computeLeaderboard(groupId, year, table)
+    const rows = await computeLeaderboard(groupId, year, table, {
+      includeSpecial: true,
+    })
 
     try {
       const closedAt = new Date()
@@ -280,7 +341,7 @@ async function scoreAndFreeze(
 export async function finalizeGroupSeason(
   userId: string,
   groupId: string,
-  { force = false }: { force?: boolean } = {}
+  { force = false, allowUnknownTeams = false }: FinalizeGroupSeasonOptions = {}
 ): Promise<FinalizeGroupSeasonResult> {
   // ADMIN or ROOT of this group; throws GroupForbiddenError otherwise.
   await assertGroupManager(userId, groupId)
@@ -336,8 +397,12 @@ export async function finalizeGroupSeason(
     now
   )
 
-  // 2) Score and freeze; undo step 1 if this fails for good.
+  // 2) Check names, score and freeze; undo step 1 if this fails for good.
   try {
+    if (!allowUnknownTeams) {
+      await assertGroupBetTeamsKnown(groupId, year, table)
+    }
+
     const { participants, closedAt } = await scoreAndFreeze(
       userId,
       groupId,

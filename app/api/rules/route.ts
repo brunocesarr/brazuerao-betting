@@ -1,5 +1,5 @@
 import { getAllBetRules } from '@/repositories/brazuerao.repository'
-import { RulesAPIResponse } from '@/types/api'
+import { type RulesAPIResponse } from '@/types/api'
 import { NextResponse } from 'next/server'
 
 export async function GET() {

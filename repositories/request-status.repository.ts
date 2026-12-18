@@ -8,7 +8,7 @@ import {
 import { prisma } from '@/lib/prisma'
 import { unfollowBetGroup } from '@/repositories/user-bet-group.repository'
 import { getUserById } from '@/repositories/user.repository'
-import { CurrentRequestBetGroup, RequestStatus } from '@/types/domain'
+import { type CurrentRequestBetGroup, type RequestStatus } from '@/types/domain'
 
 export class InvalidRequestStatusError extends Error {
   constructor(message = 'Invalid request status') {
@@ -68,7 +68,7 @@ export const getCurrentRequestsByGroupId = async (
     const [userGroupRelations, group] = await Promise.all([
       prisma.userBetGroup.findMany({
         where: {
-          groupId: groupId,
+          groupId,
         },
         orderBy: {
           updatedAt: 'desc',
@@ -181,8 +181,8 @@ export const updateRequestStatus = async (
     const updatedUserBetGroup = await prisma.userBetGroup.update({
       where: {
         groupId_userId: {
-          userId: userId,
-          groupId: groupId,
+          userId,
+          groupId,
         },
       },
       data: {

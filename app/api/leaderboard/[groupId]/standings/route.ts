@@ -3,7 +3,7 @@ import { getFinalStandingsForGroup } from '@/lib/final-standings'
 import { canViewGroup } from '@/lib/group-access'
 import { resolveSeasonYear } from '@/lib/season'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 

@@ -6,9 +6,9 @@ import {
   updateUserBetGroup,
 } from '@/repositories/brazuerao.repository'
 import { InvalidRequestStatusError } from '@/repositories/request-status.repository'
-import { CurrentRequestBetGroupAPIResponse } from '@/types/api'
+import { type CurrentRequestBetGroupAPIResponse } from '@/types/api'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 
 const patchBodySchema = z.object({

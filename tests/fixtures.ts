@@ -1,6 +1,6 @@
 import { RuleTypeEnum } from '@/constants/constants'
-import { TeamPositionAPIResponse } from '@/types/api'
-import { BetRuleDBModel } from '@/types/entities'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { type BetRuleDBModel } from '@/types/entities'
 
 export const TEAM_NAMES = [
   'Flamengo',

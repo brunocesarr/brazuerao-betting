@@ -3,7 +3,7 @@ import {
   responseErrorInterceptor,
   responseInterceptor,
 } from '@/lib/errors/axios-error-handler'
-import axios, { AxiosInstance, AxiosRequestConfig } from 'axios'
+import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
 
 // ============================================================================
 // AXIOS INSTANCE CONFIGURATION

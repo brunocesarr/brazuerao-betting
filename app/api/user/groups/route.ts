@@ -1,11 +1,13 @@
 import { authOptions } from '@/lib/auth'
+import { parseSpecialSettings } from '@/lib/special-settings'
 import {
   createNewBetGroup,
   existsUser,
   getUserGroups,
 } from '@/repositories/brazuerao.repository'
+import { NO_SPECIAL_RULES } from '@/repositories/group-season.repository'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 export async function GET() {
   try {
@@ -48,6 +50,7 @@ export async function POST(request: NextRequest) {
       throw new Error('Usuário não encontrado')
     }
 
+    const payload = await request.json()
     const {
       name,
       challenge,
@@ -55,7 +58,15 @@ export async function POST(request: NextRequest) {
       deadlineAt,
       allowPublicViewing,
       rules,
-    } = await request.json()
+    } = payload
+
+    const special = parseSpecialSettings(payload)
+    if (!special.ok) {
+      return NextResponse.json(
+        { error: 'Regras extras inválidas', details: special.issues },
+        { status: 400 }
+      )
+    }
 
     const newUserGroup = await createNewBetGroup(
       session.user.id,
@@ -64,7 +75,8 @@ export async function POST(request: NextRequest) {
       isPrivate,
       deadlineAt,
       allowPublicViewing,
-      rules
+      rules,
+      { ...NO_SPECIAL_RULES, ...special.settings }
     )
     return NextResponse.json(newUserGroup)
   } catch (error) {

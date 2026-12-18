@@ -1,7 +1,7 @@
 import { withAPIErrorHandling } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
 
 /** League table for the active season, as shown on the home page. */
 export interface ActiveSeasonStandings {

@@ -1,6 +1,9 @@
 import { prisma } from '@/lib/prisma'
 import { isTableComplete } from '@/lib/season-lifecycle'
-import { FinalStandingsAPIResponse, TeamPositionAPIResponse } from '@/types/api'
+import {
+  type FinalStandingsAPIResponse,
+  type TeamPositionAPIResponse,
+} from '@/types/api'
 
 /** Reads a stored table defensively, ordered by position. */
 export const parseStoredTable = (value: unknown): TeamPositionAPIResponse[] => {

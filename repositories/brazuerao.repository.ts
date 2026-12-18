@@ -5,6 +5,7 @@ import { getStandings } from '@/lib/standings'
 import {
   getFrozenLeaderboard,
   getGroupSeasonRules,
+  getSpecialRuleSettings,
 } from '@/repositories/group-season.repository'
 import {
   getAllRequestStatus,
@@ -31,8 +32,18 @@ import {
   existsUser,
   getUserById,
 } from '@/repositories/user.repository'
-import { calculateScore } from '@/services/scoring.service'
-import { ScoreEntryAPIResponse, TeamPositionAPIResponse } from '@/types/api'
+import {
+  calculateScore,
+  calculateSpecialScore,
+  SPECIAL_BONUS_RULE_ID,
+  SPECIAL_KAMIKAZE_RULE_ID,
+  type SpecialPickInput,
+} from '@/services/scoring.service'
+import {
+  type ScoreEntryAPIResponse,
+  type TeamPositionAPIResponse,
+} from '@/types/api'
+import { type SpecialBreakdown, type SpecialLine } from '@/types/domain'
 
 type RuleScore = { ruleId: string; score: number; teams: string[] }
 
@@ -43,6 +54,7 @@ type ScoredEntry = {
   predictions: string[]
   totalScore: number
   score: RuleScore[]
+  special?: SpecialBreakdown
 }
 
 export type LeaderboardEntry = ScoredEntry & { position: number }
@@ -128,15 +140,71 @@ export const rankLeaderboard = (entries: ScoredEntry[]): LeaderboardEntry[] => {
   return ranked
 }
 
+type StoredPick = SpecialPickInput & { userId: string; contests: number }
+
+/** Extra rules in force for the group and the picks of its members. */
+const loadSpecialPicks = async (groupId: string, season: number) => {
+  const flags = await getSpecialRuleSettings(groupId, season)
+  if (!flags.bonus && !flags.kamikaze)
+    return { flags, picks: [] as StoredPick[] }
+
+  const rows = await prisma.betSpecialPick.findMany({
+    where: { groupId, season },
+    include: { _count: { select: { contests: true } } },
+  })
+  return {
+    flags,
+    picks: rows.map((row): StoredPick => ({
+      userId: row.userId,
+      kind: row.kind,
+      team: row.team,
+      position: row.position,
+      status: row.status,
+      contests: row._count.contests,
+    })),
+  }
+}
+
+const RULE_ID_OF_KIND = {
+  BONUS: SPECIAL_BONUS_RULE_ID,
+  KAMIKAZE: SPECIAL_KAMIKAZE_RULE_ID,
+} as const
+
+/** Pairs each pick with its scored entry (picks of a disabled rule drop out). */
+const toSpecialLines = (
+  picks: StoredPick[],
+  entries: RuleScore[]
+): SpecialLine[] =>
+  picks.flatMap((pick) => {
+    const entry = entries.find((e) => e.ruleId === RULE_ID_OF_KIND[pick.kind])
+    if (!entry) return []
+    return [
+      {
+        kind: pick.kind,
+        team: pick.team,
+        position: pick.position,
+        status: pick.status,
+        score: entry.score,
+        contests: pick.contests,
+      },
+    ]
+  })
+
 /**
  * Scores a group's bets for a season against a league table. Pass `standings`
  * to score against a fixed table (used when closing a season); otherwise the
  * table is resolved for the season. Only APPROVED members are ranked.
+ *
+ * Extra rules (bonus, kamikaze): every entry carries `special`. They are only
+ * added to the score with `includeSpecial`, which the season close and the
+ * group finalization pass so the frozen ranking includes them; the live
+ * ranking leaves them out and shows them as a projection.
  */
 const computeLeaderboard = async (
   groupId: string,
   season: number,
-  standings?: TeamPositionAPIResponse[]
+  standings?: TeamPositionAPIResponse[],
+  { includeSpecial = false }: { includeSpecial?: boolean } = {}
 ): Promise<LeaderboardEntry[]> => {
   try {
     const [groupBets, approvedMembers] = await Promise.all([
@@ -154,9 +222,10 @@ const computeLeaderboard = async (
       return []
     }
 
-    const [brazilianLeague, rules, userInfos] = await Promise.all([
+    const [brazilianLeague, rules, special, userInfos] = await Promise.all([
       standings ?? getStandings(season),
       getGroupSeasonRules(groupId, season),
+      loadSpecialPicks(groupId, season),
       prisma.user.findMany({
         where: { id: { in: userBets.map((userBet) => userBet.userId) } },
       }),
@@ -168,11 +237,24 @@ const computeLeaderboard = async (
       if (!userInfo) continue
 
       const predictions = predictionSchema.parse(userBet.predictions)
-      const score = calculateScore(
+      const standardScore = calculateScore(
         predictions,
         rules,
         brazilianLeague
       ) as RuleScore[]
+
+      const userPicks = special.picks.filter(
+        (pick) => pick.userId === userBet.userId
+      )
+      const extra = calculateSpecialScore(
+        userPicks,
+        special.flags,
+        rules,
+        brazilianLeague
+      )
+      const score = includeSpecial
+        ? [...standardScore, ...extra]
+        : standardScore
 
       entries.push({
         userId: userInfo.id,
@@ -181,6 +263,10 @@ const computeLeaderboard = async (
         predictions,
         totalScore: score.reduce((total, item) => total + item.score, 0),
         score,
+        special: {
+          final: includeSpecial,
+          lines: toSpecialLines(userPicks, extra),
+        },
       })
     }
 
@@ -197,8 +283,21 @@ const computeLeaderboard = async (
  */
 const getLeaderboard = async (groupId: string, season: number) => {
   const frozen = await getFrozenLeaderboard(groupId, season)
-  if (frozen) return frozen
-  return computeLeaderboard(groupId, season)
+  if (!frozen) return computeLeaderboard(groupId, season)
+
+  // Frozen rows already hold the extra points in `score`; the picks are
+  // attached so the lines can show what each member chose.
+  const { picks } = await loadSpecialPicks(groupId, season)
+  return frozen.map((row) => ({
+    ...row,
+    special: {
+      final: true,
+      lines: toSpecialLines(
+        picks.filter((pick) => pick.userId === row.userId),
+        row.score
+      ),
+    },
+  }))
 }
 
 export {

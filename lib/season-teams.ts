@@ -1,6 +1,6 @@
 import { getActiveSeasonYear, getSeasonByYear } from '@/lib/season'
 import { getStandings } from '@/lib/standings'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 
 /**

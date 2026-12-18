@@ -1,4 +1,5 @@
 import { type AlertLevel, sendOpsAlert } from '@/lib/alerts'
+import { findUnknownBetTeams, UnknownBetTeamsError } from '@/lib/bet-team-guard'
 import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeason, getSeasonByYear } from '@/lib/season'
@@ -9,8 +10,11 @@ import {
   buildRulesSnapshots,
   mirrorLegacyDeadlines,
   repairLegacyDeadlineDrift,
+  specialColumnsOf,
+  specialSettingsOf,
 } from '@/repositories/group-season.repository'
-import { TeamPositionAPIResponse } from '@/types/api'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { summarizeUnknownTeams } from '@/utils/bet-teams.utils'
 import { Prisma, type Season } from '@prisma/client'
 
 /**
@@ -129,6 +133,9 @@ const ROLLOVER_MIN_BUDGET_MS = 20_000
 /** Groups scored at once: bounded so a big close never floods the pool. */
 const CONCURRENCY = 5
 
+/** Unknown names listed in a cron alert (the full list is in the logs). */
+const MAX_ALERT_UNKNOWN_NAMES = 10
+
 /** Milliseconds left before `deadlineAt` (epoch ms); Infinity when unset. */
 const remainingMs = (deadlineAt?: number) =>
   deadlineAt === undefined ? Number.POSITIVE_INFINITY : deadlineAt - Date.now()
@@ -234,6 +241,12 @@ export interface CloseSeasonOptions {
    * Also re-scores groups whose admins finalized the season by hand.
    */
   force?: boolean
+  /**
+   * Freeze even if some ranked bets have team names outside the table
+   * (they score zero for those teams). Defaults to `force`, so manual admin
+   * closes keep working; the automatic close always refuses.
+   */
+  allowUnknownTeams?: boolean
   /** Unplayed matches tolerated by the completeness check (default 0). */
   maxMissingMatches?: number
   /**
@@ -258,7 +271,7 @@ type Tx = Prisma.TransactionClient | typeof prisma
  * between scoring and writing, the close is retried with fresh data.
  */
 async function scoringFingerprint(year: number, client: Tx = prisma) {
-  const [bets, memberships, groupSeasons] = await Promise.all([
+  const [bets, memberships, groupSeasons, specialPicks] = await Promise.all([
     client.bet.aggregate({
       where: { season: year, groupId: { not: null } },
       _count: { _all: true },
@@ -274,6 +287,12 @@ async function scoringFingerprint(year: number, client: Tx = prisma) {
       _count: { _all: true },
       _max: { updatedAt: true },
     }),
+    // Extra picks (and bonus denials, which touch updatedAt) change scores.
+    client.betSpecialPick.aggregate({
+      where: { season: year },
+      _count: { _all: true },
+      _max: { updatedAt: true },
+    }),
   ])
 
   return JSON.stringify([
@@ -283,6 +302,8 @@ async function scoringFingerprint(year: number, client: Tx = prisma) {
     memberships._max.updatedAt?.toISOString() ?? null,
     groupSeasons._count._all,
     groupSeasons._max.updatedAt?.toISOString() ?? null,
+    specialPicks._count._all,
+    specialPicks._max.updatedAt?.toISOString() ?? null,
   ])
 }
 
@@ -305,7 +326,9 @@ async function scoreSeason(
     CONCURRENCY,
     async (groupSeason) => ({
       groupSeasonId: groupSeason.id,
-      rows: await computeLeaderboard(groupSeason.groupId, year, table),
+      rows: await computeLeaderboard(groupSeason.groupId, year, table, {
+        includeSpecial: true,
+      }),
     })
   )
 
@@ -333,12 +356,15 @@ const isRetryable = (error: unknown) =>
 /**
  * Freezes a season: stores the final table, writes every group's ranking to
  * GroupSeasonResult and marks the season FINISHED. All-or-nothing.
+ * Refuses (UnknownBetTeamsError) while ranked bets have team names outside
+ * the table, unless `allowUnknownTeams`.
  */
 export async function closeSeason(
   year: number,
   {
     standings,
     force = false,
+    allowUnknownTeams,
     maxMissingMatches = 0,
     deadlineAt,
   }: CloseSeasonOptions = {}
@@ -375,6 +401,8 @@ export async function closeSeason(
     }
   }
 
+  const unknownTeamsAllowed = allowUnknownTeams ?? force
+
   for (let attempt = 1; ; attempt++) {
     if (attempt > 1 && remainingMs(deadlineAt) < CLOSE_RETRY_MIN_BUDGET_MS) {
       throw new Error(
@@ -385,6 +413,22 @@ export async function closeSeason(
     // Score first (outside the transaction, it is heavy), then verify inside
     // the transaction that nothing it depends on changed meanwhile.
     const fingerprint = await scoringFingerprint(year)
+
+    // Team-name guard. Runs after the fingerprint: if a bet changes after
+    // this check, the fingerprint differs and the retry checks again.
+    const unknownTeams = await findUnknownBetTeams(year, table, {
+      includeManuallyClosed: force,
+    })
+    if (unknownTeams.length > 0) {
+      if (!unknownTeamsAllowed) {
+        throw new UnknownBetTeamsError(year, unknownTeams)
+      }
+      console.warn(
+        `[season] close ${year}: freezing with ${unknownTeams.length} bet(s) ` +
+          `using unknown teams (${summarizeUnknownTeams(unknownTeams).join(', ')})`
+      )
+    }
+
     const { ids, results } = await scoreSeason(year, table, {
       includeManuallyClosed: force,
     })
@@ -499,11 +543,21 @@ export async function rolloverSeason(
     const [participants, alreadyCarried] = await Promise.all([
       tx.groupSeason.findMany({
         where: { year: fromYear },
-        select: { groupId: true },
+        select: {
+          groupId: true,
+          bonusRuleEnabled: true,
+          kamikazeRuleEnabled: true,
+          bonusPoints: true,
+          kamikazeMultiplier: true,
+          kamikazePenalty: true,
+        },
       }),
       tx.groupSeason.findMany({ where: { year }, select: { groupId: true } }),
     ])
     const carriedIds = new Set(alreadyCarried.map((row) => row.groupId))
+    const previousSettings = new Map(
+      participants.map((row) => [row.groupId, row])
+    )
     const missing = participants
       .map((row) => row.groupId)
       .filter((groupId) => !carriedIds.has(groupId))
@@ -553,6 +607,9 @@ export async function rolloverSeason(
         year,
         deadlineAt: season.betsCloseAt,
         rulesSnapshot: snapshotsByGroup.get(groupId) ?? [],
+        // Pre-filled from last season; each group may change them until
+        // the new season's deadline.
+        ...specialColumnsOf(specialSettingsOf(previousSettings.get(groupId))),
       })),
       skipDuplicates: true,
     })
@@ -617,6 +674,7 @@ export interface CronReport {
     | 'waiting-for-year-start'
     | 'live-source-unavailable'
     | 'deferred-no-time-left'
+    | 'blocked-unknown-teams'
     | 'closed-and-rolled-over'
     | 'closed-rolled-over-upcoming'
     | 'closed-rollover-pending'
@@ -628,6 +686,8 @@ export interface CronReport {
   liveSource?: { ok: true; teams: number } | { ok: false; error: string }
   /** Legacy BetGroup deadlines realigned with GroupSeason. */
   deadlinesRepaired?: number
+  /** Bets blocking the close because of team names outside the table. */
+  unknownTeams?: { bets: number; names: string[] }
   /** Kept for compatibility; also present in `alerts`. */
   warning?: string
   /** Everything a human should look at; also sent to ALERT_WEBHOOK_URL. */
@@ -770,11 +830,35 @@ async function runCronSteps(
     return
   }
 
-  report.closed = await closeSeason(active.year, {
-    standings: table,
-    maxMissingMatches,
-    deadlineAt,
-  })
+  try {
+    // The automatic close never freezes results with unknown team names.
+    report.closed = await closeSeason(active.year, {
+      standings: table,
+      maxMissingMatches,
+      deadlineAt,
+      allowUnknownTeams: false,
+    })
+  } catch (error) {
+    if (!(error instanceof UnknownBetTeamsError)) throw error
+
+    console.warn('[season] close blocked by unknown team names', error.problems)
+    report.action = 'blocked-unknown-teams'
+    report.unknownTeams = {
+      bets: error.problems.length,
+      names: error.unknownNames,
+    }
+    const listed = error.unknownNames.slice(0, MAX_ALERT_UNKNOWN_NAMES)
+    report.alerts.push({
+      level: 'error',
+      message:
+        `Season ${active.year} is ready to close, but ${error.problems.length} ` +
+        `bet(s) use team names outside the final table: ${listed.join(', ')}` +
+        `${error.unknownNames.length > listed.length ? ', …' : ''}. ` +
+        'Add the aliases to RAW_TEAM_ALIASES and deploy; the next run will ' +
+        'close it. To freeze anyway, close manually with allowUnknownTeams.',
+    })
+    return
+  }
 
   // The FINISHED branch above completes it on the next run.
   if (remainingMs(deadlineAt) < ROLLOVER_MIN_BUDGET_MS) {

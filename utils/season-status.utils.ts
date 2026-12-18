@@ -1,4 +1,4 @@
-import { ActiveSeasonAPIResponse } from '@/types/api'
+import { type ActiveSeasonAPIResponse } from '@/types/api'
 
 /**
  * Season phase as shown in the site chrome (navbar/footer).

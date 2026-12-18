@@ -1,5 +1,5 @@
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import { Search } from 'lucide-react'
 import EmptyState from './EmptyState'
 import GroupCard from './GroupCard'

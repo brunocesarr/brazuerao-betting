@@ -5,7 +5,10 @@ import { AuthField } from '@/components/auth/AuthField'
 import AuthShell from '@/components/auth/AuthShell'
 import PasswordStrength from '@/components/auth/PasswordStrength'
 import { useRegister } from '@/lib/hooks/useRegister'
-import { RegisterFormData, registerSchema } from '@/lib/validations/auth.schema'
+import {
+  type RegisterFormData,
+  registerSchema,
+} from '@/lib/validations/auth.schema'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Check, Loader2, Lock, Mail, ShieldCheck, User } from 'lucide-react'
 import Link from 'next/link'

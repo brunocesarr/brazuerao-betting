@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { Prisma, UserBetGroup } from '@prisma/client'
+import { type Prisma, type UserBetGroup } from '@prisma/client'
 
 type Tx = Prisma.TransactionClient | typeof prisma
 

@@ -20,7 +20,7 @@ import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import localStorageService from '@/services/local-storage.service'
 import type { RuleBet } from '@/types/domain'
 import type { LeaderboardColumnRule } from '@/types/leaderboard.types'
-import { FileDown, Lock } from 'lucide-react'
+import { FileDown, Info, Lock } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 const SEARCH_MIN_PLAYERS = 7
@@ -113,6 +113,12 @@ export default function LeaderboardPage() {
       )
     : leaderboard
 
+  // Extra rules are a projection until the season is frozen.
+  const specialLive = leaderboard.some(
+    (entry) =>
+      entry.special && !entry.special.final && entry.special.lines.length > 0
+  )
+
   const heroStatus: HeroStatus = isPastSeason
     ? { tone: 'finished', label: `Temporada ${selectedSeason} · histórico` }
     : selectedGroupInfo?.seasonClosedAt
@@ -193,6 +199,21 @@ export default function LeaderboardPage() {
             activeYear={activeYear}
             onBackToActive={() => onChangeSelectedSeason(activeYear)}
           />
+        )}
+
+        {specialLive && (
+          <div
+            role="status"
+            className="flex gap-3 rounded-2xl border border-yellow-300/30 bg-yellow-300/[0.07] p-4 text-sm text-yellow-100"
+          >
+            <Info className="mt-0.5 h-5 w-5 shrink-0 text-yellow-300" />
+            <p>
+              <strong>O total ainda não inclui as regras extras.</strong> O
+              bônus do time do coração e o kamikaze aparecem como projeção em
+              cada jogador e só entram na pontuação quando a temporada for
+              encerrada. A classificação final pode mudar.
+            </p>
+          </div>
         )}
 
         {!showContent ? (

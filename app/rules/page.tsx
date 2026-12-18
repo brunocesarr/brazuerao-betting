@@ -16,17 +16,20 @@ import {
   getLeaderboardGroups,
   getSeasons,
 } from '@/services/brazuerao.service'
+import { getGroupSpecialPicks } from '@/services/special-pick.service'
 import type { SeasonSummaryAPIResponse } from '@/types/api'
-import type { UserBetGroup } from '@/types/domain'
+import type { GroupSpecialPicks, UserBetGroup } from '@/types/domain'
 import {
   AlertTriangle,
   BookOpen,
   Gift,
+  Heart,
   Info,
   ListOrdered,
   Medal,
   Swords,
   Trophy,
+  Zap,
 } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -66,6 +69,8 @@ function RulesContent() {
   const [rules, setRules] = useState<DisplayRule[]>([])
   const [isLoadingRules, setIsLoadingRules] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  /** Extra rules the selected group turned on that season (null = unknown). */
+  const [extras, setExtras] = useState<GroupSpecialPicks | null>(null)
 
   // Seasons + default season (the active one) on first load.
   useEffect(() => {
@@ -164,6 +169,23 @@ function RulesContent() {
     }
   }, [season, groupId])
 
+  // Whether the group runs the extra rules that season (members only).
+  useEffect(() => {
+    setExtras(null)
+    if (!groupId || !season) return
+    let cancelled = false
+    getGroupSpecialPicks(groupId, season)
+      .then((data) => {
+        if (!cancelled) setExtras(data)
+      })
+      .catch(() => {
+        if (!cancelled) setExtras(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [groupId, season])
+
   // Keep the URL shareable: /rules?season=2026&groupId=...
   useEffect(() => {
     if (!season) return
@@ -181,6 +203,12 @@ function RulesContent() {
     [groups, groupId]
   )
   const seasonInfo = seasons.find((s) => s.year === season)
+  /** Highest rule value + 1: what the extra rules pay or cost. */
+  const automaticPoints = Math.max(0, ...rules.map((rule) => rule.points)) + 1
+  // The group's own numbers when known (members), else the defaults.
+  const bonusPoints = extras?.config.bonusPoints ?? automaticPoints
+  const kamikazeMultiplier = extras?.config.kamikazeMultiplier ?? 3
+  const kamikazePenalty = extras?.config.kamikazePenalty ?? automaticPoints
   const maxChampionPoints = rules
     .filter((rule) => rule.ruleType === 'EXACT_CHAMPION')
     .reduce((sum, rule) => sum + rule.points, 0)
@@ -321,6 +349,62 @@ function RulesContent() {
                 />
               </Section>
             )}
+
+            {/* Extra rules */}
+            <Section
+              icon={Heart}
+              title="Regras extras"
+              subtitle="Opcionais: cada grupo liga ou desliga por temporada, até o prazo das apostas."
+            >
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[
+                  {
+                    icon: Heart,
+                    title: 'Bônus: time do coração',
+                    enabled: extras?.flags.bonus,
+                    text: `Escolha seu time do coração e a posição final dele. Acertou: +${bonusPoints} pontos. O grupo pode contestar a escolha e os administradores podem negá-la (vale 0).`,
+                  },
+                  {
+                    icon: Zap,
+                    title: 'Kamikaze',
+                    enabled: extras?.flags.kamikaze,
+                    text: `Opcional para cada apostador: escolha um time e a posição final. Acertou: a pontuação dessa posição vale ${kamikazeMultiplier}× (por exemplo, o campeão rende +${(kamikazeMultiplier - 1) * maxChampionPoints} além dos ${maxChampionPoints} normais). Errou: perde ${kamikazePenalty} pontos.`,
+                  },
+                ].map(({ icon: Icon, title, enabled, text }) => (
+                  <li
+                    key={title}
+                    className="min-w-0 rounded-2xl border border-white/10 bg-black/20 p-4"
+                  >
+                    <p className="flex items-center justify-between gap-2 font-semibold text-white">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Icon className="text-primary-300 h-4 w-4 shrink-0" />
+                        {title}
+                      </span>
+                      {enabled !== undefined && (
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                            enabled
+                              ? 'bg-primary-500/15 text-primary-200'
+                              : 'bg-white/5 text-gray-400'
+                          }`}
+                        >
+                          {enabled ? 'Ativa neste grupo' : 'Desativada'}
+                        </span>
+                      )}
+                    </p>
+                    <p className="mt-2 text-sm break-words text-gray-400">
+                      {text}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-4 text-xs text-gray-500">
+                São somadas à pontuação normal e independem da sua
+                classificação. Durante a temporada aparecem como projeção; os
+                pontos entram no total quando a temporada é encerrada, então a
+                classificação final pode mudar.
+              </p>
+            </Section>
 
             {/* How it works */}
             <Section

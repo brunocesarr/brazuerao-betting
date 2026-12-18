@@ -10,7 +10,7 @@ import { useAuth } from '@/lib/contexts/AuthContext'
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
 import { cn } from '@/lib/utils'
-import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
+import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
 import {
   Check,
   Crown,

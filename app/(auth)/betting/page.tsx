@@ -8,6 +8,7 @@ import BettingHeader, {
 import PredictionSummary from '@/components/betting/PredictionSummary'
 import SaveBar from '@/components/betting/SaveBar'
 import SortableTableRow from '@/components/betting/SortableTableRow'
+import SpecialPicksSection from '@/components/betting/SpecialPicksSection'
 import ZoneLegend from '@/components/betting/ZoneLegend'
 import { LoadingState } from '@/components/shared/LoadingState'
 import { Switch } from '@/components/ui/switch'
@@ -18,20 +19,20 @@ import { useToast } from '@/lib/contexts/ToastContext'
 import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import {
   getActiveSeasonTeams,
-  SeasonTeamsSource,
+  type SeasonTeamsSource,
 } from '@/services/standings.service'
 import {
-  TeamPositionAPIResponse,
-  TeamPrediction,
-  UserBetAPIResponse,
+  type TeamPositionAPIResponse,
+  type TeamPrediction,
+  type UserBetAPIResponse,
 } from '@/types'
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import { isBetOutdated, normalizeTeamName } from '@/utils/team-name.utils'
 import {
   type Announcements,
   closestCenter,
   DndContext,
-  DragEndEvent,
+  type DragEndEvent,
   KeyboardSensor,
   type Modifier,
   PointerSensor,
@@ -80,7 +81,13 @@ interface TeamListInfo {
 }
 
 function BettingContent() {
-  const { userBets, userGroups, isLoading: authLoading, saveMyBet } = useAuth()
+  const {
+    user,
+    userBets,
+    userGroups,
+    isLoading: authLoading,
+    saveMyBet,
+  } = useAuth()
   const {
     season,
     year: seasonYear,
@@ -677,6 +684,14 @@ function BettingContent() {
                 <PredictionSummary predictions={predictions} />
               </aside>
             </div>
+
+            <SpecialPicksSection
+              groups={userGroups}
+              preferredGroupId={selectedGroupId}
+              userId={user?.id}
+              teams={predictions.map((p) => p.teamName)}
+              seasonClosed={isSeasonClosed}
+            />
 
             <SaveBar
               hasChanges={hasChanges}

@@ -1,4 +1,4 @@
-import { LeaderboardEntry, RuleBet } from '@/types/domain'
+import { type LeaderboardEntry, type RuleBet } from '@/types/domain'
 
 export interface SummaryStats {
   totalScore: number

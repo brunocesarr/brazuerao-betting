@@ -14,7 +14,7 @@ import {
   createNewBetGroup,
   deleteBetGroup,
   finalizeGroupSeason as finalizeGroupSeasonRequest,
-  FinalizeGroupSeasonResponse,
+  type FinalizeGroupSeasonResponse,
   getBetGroupsByUserId,
   getCurrentRequestByBetGroup,
   getUserInfo,
@@ -24,8 +24,12 @@ import {
   updateUserBetGroup,
   updateUserInfo,
 } from '@/services/user.service'
-import { UserBetAPIResponse, UserProfile } from '@/types'
-import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
+import { type UserBetAPIResponse, type UserProfile } from '@/types'
+import {
+  type CurrentRequestBetGroup,
+  type GroupSpecialSettings,
+  type UserBetGroup,
+} from '@/types/domain'
 import { signOut, useSession } from 'next-auth/react'
 import {
   createContext,
@@ -83,7 +87,7 @@ interface AuthContextType {
   saveMyBet: (predictions: string[], groupId: string | null) => Promise<boolean>
 }
 
-interface CreateGroupParams {
+interface CreateGroupParams extends GroupSpecialSettings {
   name: string
   challenge?: string | null
   isPrivate: boolean
@@ -92,7 +96,8 @@ interface CreateGroupParams {
   rules: string[]
 }
 
-interface UpdateGroupParams {
+/** Extra-rule fields left out keep the season's settings (locked after the deadline). */
+interface UpdateGroupParams extends GroupSpecialSettings {
   groupId: string
   name: string
   challenge?: string | null
@@ -303,6 +308,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           deadlineAt,
           allowPublicViewing,
           rules,
+          ...special
         } = params
 
         const newGroup = await createNewBetGroup(
@@ -311,7 +317,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           isPrivate,
           deadlineAt,
           allowPublicViewing,
-          rules
+          rules,
+          special
         )
 
         setUserGroups((prev) => [...prev, newGroup])
@@ -347,6 +354,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           deadlineAt,
           isPrivate,
           allowPublicViewing,
+          ...special
         } = params
 
         const updatedGroup = await updateBetGroup(
@@ -355,7 +363,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           challenge,
           deadlineAt,
           isPrivate,
-          allowPublicViewing
+          allowPublicViewing,
+          special
         )
 
         setUserGroups((prev) =>
@@ -611,12 +620,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             message: SUCCESS_MESSAGES.SAVE_BET,
           })
           return true
-        } else {
-          showToast({
-            type: 'error',
-            message: ERROR_MESSAGES.SAVE_BET,
-          })
         }
+        showToast({
+          type: 'error',
+          message: ERROR_MESSAGES.SAVE_BET,
+        })
 
         return false
       } catch (err) {

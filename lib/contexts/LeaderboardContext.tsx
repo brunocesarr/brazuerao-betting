@@ -9,12 +9,15 @@ import {
   getScoreForLeaderboardGroup,
   getSeasons,
 } from '@/services/brazuerao.service'
-import { SeasonRuleAPIResponse, SeasonSummaryAPIResponse } from '@/types/api'
 import {
-  LeaderboardEntry,
-  RuleBet,
-  ScoreEntry,
-  UserBetGroup,
+  type SeasonRuleAPIResponse,
+  type SeasonSummaryAPIResponse,
+} from '@/types/api'
+import {
+  type LeaderboardEntry,
+  type RuleBet,
+  type ScoreEntry,
+  type UserBetGroup,
 } from '@/types/domain'
 import { mergeSeasonRule } from '@/utils/leaderboard.utils'
 import { useSession } from 'next-auth/react'
@@ -280,4 +283,12 @@ export function useLeaderboard() {
 /** Season being viewed, or null outside the leaderboard (never throws). */
 export function useLeaderboardSeason(): number | null {
   return useContext(LeaderboardContext)?.selectedSeason ?? null
+}
+
+/** Reloads the ranking being shown (no-op outside the provider). */
+export function useRefreshLeaderboard(): () => void {
+  const context = useContext(LeaderboardContext)
+  return () => {
+    void context?.fetchLeaderboard()
+  }
 }

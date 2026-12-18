@@ -1,6 +1,7 @@
 import { RuleTypeEnum } from '@/constants/constants'
-import { TeamPositionAPIResponse } from '@/types/api'
-import { ScoreEntry } from '@/types/domain'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { type ScoreEntry } from '@/types/domain'
+import { withoutSpecialEntries } from '@/utils/special-rules.utils'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 
 export interface ComparisonRow {
@@ -54,7 +55,8 @@ export function buildComparison(
   // Team -> rules that scored it. Every team in one entry earned the same
   // points, so points per team = entry score / teams scored.
   const scoredBy = new Map<string, { ruleIds: string[]; points: number }>()
-  score.forEach((entry) => {
+  // Extra rules (bonus, kamikaze) are not about this ranking's positions.
+  withoutSpecialEntries(score).forEach((entry) => {
     if (entry.teams.length === 0) return
     const points = entry.score / entry.teams.length
     entry.teams.forEach((team) => {

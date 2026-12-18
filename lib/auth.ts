@@ -12,7 +12,7 @@ import {
 import { getUserById } from '@/repositories/brazuerao.repository'
 import { compare, hash } from 'bcryptjs'
 import { randomUUID } from 'crypto'
-import { NextAuthOptions } from 'next-auth'
+import { type NextAuthOptions } from 'next-auth'
 import CredentialsProvider from 'next-auth/providers/credentials'
 
 export { INVALID_CREDENTIALS, TOO_MANY_ATTEMPTS }

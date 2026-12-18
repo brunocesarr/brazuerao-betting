@@ -5,7 +5,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import { ChevronDown } from 'lucide-react'
 
 interface GroupSelectorProps {
@@ -25,11 +25,11 @@ export const GroupSelector = ({
     </label>
     <Select value={selectedGroup} onValueChange={(e) => onChange(e)}>
       <SelectTrigger className="block w-full md:w-64 h-16 rounded-lg bg-[#2a2a2a] border border-gray-700 px-4 py-3 text-white appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent">
-        <SelectValue placeholder={'Selecione um grupo'} />
+        <SelectValue placeholder="Selecione um grupo" />
       </SelectTrigger>
       <SelectContent>
         {groups.length === 0 ? (
-          <SelectItem key={'empty'} value={''} className="hover:cursor-pointer">
+          <SelectItem key="empty" value="" className="hover:cursor-pointer">
             Nenhum grupo disponível
           </SelectItem>
         ) : (

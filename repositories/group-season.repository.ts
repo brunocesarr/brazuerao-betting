@@ -1,10 +1,73 @@
 import { prisma } from '@/lib/prisma'
 import { getActiveSeasonYear } from '@/lib/season'
 import { getAllBetRulesByGroupId } from '@/repositories/rules.repository'
-import { BetRuleDBModel } from '@/types/entities'
-import { GroupSeason, Prisma } from '@prisma/client'
+import { type BetRuleDBModel } from '@/types/entities'
+import { type GroupSeason, type Prisma } from '@prisma/client'
 
 type Tx = Prisma.TransactionClient | typeof prisma
+
+/**
+ * Extra rules of a group in one season: which are on (both off by default)
+ * and how they are tuned. null points = automatic (highest rule value + 1).
+ */
+export interface SpecialRuleSettings {
+  bonus: boolean
+  kamikaze: boolean
+  bonusPoints: number | null
+  /** A correct kamikaze is worth this many times the position's points. */
+  kamikazeMultiplier: number
+  kamikazePenalty: number | null
+}
+
+export const NO_SPECIAL_RULES: SpecialRuleSettings = {
+  bonus: false,
+  kamikaze: false,
+  bonusPoints: null,
+  kamikazeMultiplier: 3,
+  kamikazePenalty: null,
+}
+
+type SpecialColumns = Pick<
+  GroupSeason,
+  | 'bonusRuleEnabled'
+  | 'kamikazeRuleEnabled'
+  | 'bonusPoints'
+  | 'kamikazeMultiplier'
+  | 'kamikazePenalty'
+>
+
+/** GroupSeason columns -> settings (defaults without an entry). */
+export const specialSettingsOf = (
+  groupSeason: SpecialColumns | null | undefined
+): SpecialRuleSettings =>
+  groupSeason
+    ? {
+        bonus: groupSeason.bonusRuleEnabled,
+        kamikaze: groupSeason.kamikazeRuleEnabled,
+        bonusPoints: groupSeason.bonusPoints,
+        kamikazeMultiplier: groupSeason.kamikazeMultiplier,
+        kamikazePenalty: groupSeason.kamikazePenalty,
+      }
+    : NO_SPECIAL_RULES
+
+/** Settings -> GroupSeason columns. */
+export const specialColumnsOf = (settings: SpecialRuleSettings) => ({
+  bonusRuleEnabled: settings.bonus,
+  kamikazeRuleEnabled: settings.kamikaze,
+  bonusPoints: settings.bonusPoints,
+  kamikazeMultiplier: settings.kamikazeMultiplier,
+  kamikazePenalty: settings.kamikazePenalty,
+})
+
+/** Thrown when extra rules are changed after the season's deadline. */
+export class SpecialRulesLockedError extends Error {
+  constructor(
+    message = 'Extra rules can only be changed until the season deadline'
+  ) {
+    super(message)
+    this.name = 'SpecialRulesLockedError'
+  }
+}
 
 type RuleLink = Prisma.ScoringRuleBetGroupGetPayload<{
   include: { scoringRule: true }
@@ -80,7 +143,8 @@ export const ensureGroupSeason = async (
   groupId: string,
   year: number,
   deadlineAt: Date,
-  client: Tx = prisma
+  client: Tx = prisma,
+  special: SpecialRuleSettings = NO_SPECIAL_RULES
 ): Promise<GroupSeason> => {
   const existing = await client.groupSeason.findUnique({
     where: { groupId_year: { groupId, year } },
@@ -93,6 +157,7 @@ export const ensureGroupSeason = async (
       year,
       deadlineAt,
       rulesSnapshot: await buildRulesSnapshot(groupId, client),
+      ...specialColumnsOf(special),
     },
   })
 }
@@ -249,9 +314,10 @@ export const getGroupSeasonRules = async (
 
   if (!groupSeason) return getAllBetRulesByGroupId(groupId)
 
-  const snapshot = groupSeason.rulesSnapshot as unknown as Array<
-    Omit<BetRuleDBModel, 'createdAt'> & { createdAt: string }
-  >
+  const snapshot = groupSeason.rulesSnapshot as unknown as (Omit<
+    BetRuleDBModel,
+    'createdAt'
+  > & { createdAt: string })[]
 
   return snapshot.map((rule) => ({
     ...rule,
@@ -396,3 +462,10 @@ const parseRanges = (ranges: Prisma.JsonValue | null) => {
     return undefined
   }
 }
+
+/** Extra rules in force for a group in a season (all off without an entry). */
+export const getSpecialRuleSettings = async (
+  groupId: string,
+  year: number
+): Promise<SpecialRuleSettings> =>
+  specialSettingsOf(await getGroupSeason(groupId, year))

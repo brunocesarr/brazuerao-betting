@@ -1,5 +1,5 @@
 import { getBetDeadlineState } from '@/lib/hooks/useBetDeadline'
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import { describe, expect, it } from 'vitest'
 
 const DEADLINE = new Date('2027-01-28T20:59:59.000Z')

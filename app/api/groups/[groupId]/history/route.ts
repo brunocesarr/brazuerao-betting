@@ -3,7 +3,7 @@ import { canViewGroup } from '@/lib/group-access'
 import { prisma } from '@/lib/prisma'
 import { getGroupHistory } from '@/repositories/group-season.repository'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 /** Season-by-season record of a group: winners and the viewer's result. */
 export async function GET(

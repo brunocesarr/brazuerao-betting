@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils'
-import { GroupTabType } from '@/types/domain'
+import { type GroupTabType } from '@/types/domain'
 import { Search, Users } from 'lucide-react'
 
 interface TabNavigationProps {

@@ -14,9 +14,9 @@ const geTeam = (ordem: number, nome: string, jogos: unknown = 38) => ({
  * needed, the regex ignores everything around it.
  */
 const page = (teams: unknown[]) =>
-  'window.__ge = {};\nconst classificacao = ' +
-  JSON.stringify({ classificacao: teams }) +
-  ';\n'
+  `window.__ge = {};\nconst classificacao = ${JSON.stringify({
+    classificacao: teams,
+  })};\n`
 
 const validTeams = () => TEAM_NAMES.map((name, i) => geTeam(i + 1, name))
 

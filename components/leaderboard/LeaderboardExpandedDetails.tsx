@@ -2,7 +2,12 @@ import {
   formatPts,
   isChampionRule,
 } from '@/components/leaderboard/leaderboard-ui'
+import SpecialLines from '@/components/leaderboard/SpecialLines'
 import { getRuleMeta } from '@/components/rules/rules.utils'
+import {
+  useLeaderboardSeason,
+  useRefreshLeaderboard,
+} from '@/lib/contexts/LeaderboardContext'
 import { cn } from '@/lib/utils'
 import type { LeaderboardEntry, RuleBet } from '@/types'
 import { normalizeTeamName } from '@/utils/team-name.utils'
@@ -23,6 +28,8 @@ export const LeaderboardExpandedDetails = ({
   getRuleByRuleId,
   showPredictions = false,
 }: LeaderboardExpandedDetailsProps) => {
+  const season = useLeaderboardSeason()
+  const refresh = useRefreshLeaderboard()
   const sections = entry.score
     .map((scoreEntry) => {
       const rule = getRuleByRuleId(scoreEntry.ruleId)
@@ -121,6 +128,18 @@ export const LeaderboardExpandedDetails = ({
             )
           })}
         </ul>
+      )}
+
+      {/* Extra rules: bonus favorite team and kamikaze */}
+      {season !== null && entry.special && (
+        <SpecialLines
+          userId={entry.userId}
+          groupId={entry.groupId}
+          season={season}
+          final={entry.special.final}
+          lines={entry.special.lines}
+          onChanged={refresh}
+        />
       )}
 
       {/* Full prediction */}

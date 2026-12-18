@@ -1,4 +1,4 @@
-import { GroupRole, RequestStatus } from '@/types/domain'
+import { type GroupRole, type RequestStatus } from '@/types/domain'
 
 export class DefaultValues {
   static groupRoles: GroupRole[] = []

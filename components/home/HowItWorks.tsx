@@ -1,8 +1,8 @@
 'use client'
 
 import { getAllBetRules } from '@/services/brazuerao.service'
-import { RuleBet } from '@/types/domain'
-import { ListOrdered, LucideIcon, Trophy, Users } from 'lucide-react'
+import { type RuleBet } from '@/types/domain'
+import { ListOrdered, type LucideIcon, Trophy, Users } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 

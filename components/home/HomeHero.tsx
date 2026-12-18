@@ -3,7 +3,7 @@
 import { ArrowRight, Rocket } from 'lucide-react'
 import Link from 'next/link'
 import CountdownTimer from './CountdownTimer'
-import { CTA_PRIMARY, CTA_SECONDARY, HomePhase } from './home-phase'
+import { CTA_PRIMARY, CTA_SECONDARY, type HomePhase } from './home-phase'
 
 interface HeroLink {
   href: string

@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { currentYearInBrazil, isSeasonYearStarted } from '@/lib/timezone'
-import { Season } from '@prisma/client'
+import { type Season } from '@prisma/client'
 
 /**
  * Server-side season helpers. The "active" season is the single cycle the

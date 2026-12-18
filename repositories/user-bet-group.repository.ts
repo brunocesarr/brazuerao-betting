@@ -14,9 +14,14 @@ import {
 } from '@/lib/season'
 import {
   ensureGroupSeason,
+  NO_SPECIAL_RULES,
   setGroupSeasonDeadline,
+  specialColumnsOf,
+  SpecialRulesLockedError,
+  specialSettingsOf,
+  type SpecialRuleSettings,
 } from '@/repositories/group-season.repository'
-import { CurrentRequestBetGroup, UserBetGroup } from '@/types/domain'
+import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
 
 /** Thrown when a group's bets for the active season are already closed. */
 export class GroupBetsClosedError extends Error {
@@ -36,13 +41,26 @@ const withSeasonDeadlines = async <
   T extends { groupId: string; deadlineAt: Date },
 >(
   groups: T[]
-): Promise<(T & { seasonClosedAt: Date | null })[]> => {
+): Promise<
+  (T & {
+    seasonClosedAt: Date | null
+  } & ReturnType<typeof specialFieldsOf>)[]
+> => {
   if (groups.length === 0) return []
 
   const year = await getActiveSeasonYear()
   const rows = await prisma.groupSeason.findMany({
     where: { year, groupId: { in: groups.map((g) => g.groupId) } },
-    select: { groupId: true, deadlineAt: true, closedAt: true },
+    select: {
+      groupId: true,
+      deadlineAt: true,
+      closedAt: true,
+      bonusRuleEnabled: true,
+      kamikazeRuleEnabled: true,
+      bonusPoints: true,
+      kamikazeMultiplier: true,
+      kamikazePenalty: true,
+    },
   })
   const byGroup = new Map(rows.map((row) => [row.groupId, row]))
 
@@ -52,8 +70,20 @@ const withSeasonDeadlines = async <
       ...g,
       deadlineAt: groupSeason?.deadlineAt ?? g.deadlineAt,
       seasonClosedAt: groupSeason?.closedAt ?? null,
+      ...specialFieldsOf(specialSettingsOf(groupSeason)),
     }
   })
+}
+
+/** Extra-rule settings as the fields exposed on a group. */
+const specialFieldsOf = (settings: SpecialRuleSettings) => {
+  return {
+    bonusRuleEnabled: settings.bonus,
+    kamikazeRuleEnabled: settings.kamikaze,
+    bonusPoints: settings.bonusPoints,
+    kamikazeMultiplier: settings.kamikazeMultiplier,
+    kamikazePenalty: settings.kamikazePenalty,
+  }
 }
 
 export const getAllGroups = async (): Promise<UserBetGroup[]> => {
@@ -84,7 +114,7 @@ export const getUserGroups = async (
   try {
     const userGroupRelations = await prisma.userBetGroup.findMany({
       where: {
-        userId: userId,
+        userId,
       },
       orderBy: {
         updatedAt: 'desc',
@@ -168,7 +198,8 @@ export const updateBetGroup = async (
   challenge: string | undefined,
   isPrivate: boolean,
   deadlineAt: Date,
-  allowPublicViewing: boolean
+  allowPublicViewing: boolean,
+  special?: Partial<SpecialRuleSettings>
 ) => {
   try {
     // ADMIN or ROOT of this group; throws GroupForbiddenError otherwise.
@@ -176,10 +207,35 @@ export const updateBetGroup = async (
 
     const year = await getActiveSeasonYear()
 
-    const [updatedBetGroup, effectiveDeadline, seasonClosedAt] =
+    const [updatedBetGroup, effectiveDeadline, seasonClosedAt, settings] =
       await prisma.$transaction(async (tx) => {
         const groupId = userGroupRelation.groupId
         const current = await ensureGroupSeason(groupId, year, deadlineAt, tx)
+
+        // Extra rules are per season and only change until its deadline
+        // (judged on the deadline stored BEFORE this edit, so extending it
+        // in the same request cannot reopen a season already locked).
+        let groupSeasonSettings = specialSettingsOf(current)
+        if (special !== undefined) {
+          const wanted = { ...groupSeasonSettings, ...special }
+          const changed = (
+            Object.keys(wanted) as (keyof SpecialRuleSettings)[]
+          ).some((key) => wanted[key] !== groupSeasonSettings[key])
+          if (changed) {
+            if (
+              current.closedAt ||
+              current.deadlineAt.getTime() <= Date.now()
+            ) {
+              throw new SpecialRulesLockedError()
+            }
+            groupSeasonSettings = specialSettingsOf(
+              await tx.groupSeason.update({
+                where: { id: current.id },
+                data: specialColumnsOf(wanted),
+              })
+            )
+          }
+        }
         // A closed season's results are frozen, so its deadline is history:
         // the other fields still save, the deadline is left as it was.
         const deadlineOpen = current.closedAt === null
@@ -201,7 +257,12 @@ export const updateBetGroup = async (
           },
         })
 
-        return [group, groupSeason.deadlineAt, groupSeason.closedAt] as const
+        return [
+          group,
+          groupSeason.deadlineAt,
+          groupSeason.closedAt,
+          groupSeasonSettings,
+        ] as const
       })
 
     return {
@@ -211,6 +272,7 @@ export const updateBetGroup = async (
       isPrivate: updatedBetGroup.isPrivate,
       deadlineAt: effectiveDeadline,
       allowPublicViewing: updatedBetGroup.allowPublicViewing,
+      ...specialFieldsOf(settings),
       userId: userGroupRelation.userId,
       roleGroupId: userGroupRelation.roleGroupId,
       requestStatusId: userGroupRelation.requestStatusId,
@@ -369,7 +431,8 @@ export const createNewBetGroup = async (
   isPrivate: boolean,
   deadlineAt: Date,
   allowPublicViewing: boolean,
-  rules: string[]
+  rules: string[],
+  special: SpecialRuleSettings = NO_SPECIAL_RULES
 ) => {
   try {
     // Lookups first, outside the transaction (read-only, no lock needed).
@@ -402,7 +465,7 @@ export const createNewBetGroup = async (
       }
 
       // Rules are linked first so the snapshot captures them.
-      await ensureGroupSeason(newGroup.id, year, deadlineAt, tx)
+      await ensureGroupSeason(newGroup.id, year, deadlineAt, tx, special)
 
       const userBetGroup = await tx.userBetGroup.create({
         data: {
@@ -423,6 +486,7 @@ export const createNewBetGroup = async (
       isPrivate: newGroup.isPrivate,
       deadlineAt: newGroup.deadlineAt,
       allowPublicViewing: newGroup.allowPublicViewing,
+      ...specialFieldsOf(special),
       userId: userBetGroup.userId,
       roleGroupId: userBetGroup.roleGroupId,
       requestStatusId: userBetGroup.requestStatusId,
@@ -470,7 +534,7 @@ export const joinBetGroup = async (userId: string, groupId: string) => {
     const userBetGroup = await prisma.userBetGroup.create({
       data: {
         groupId: group.id,
-        userId: userId,
+        userId,
         requestStatusId: pendingRequestStatus.id,
         roleGroupId: userRole.id,
       },
@@ -498,8 +562,8 @@ export const unfollowBetGroup = async (userId: string, groupId: string) => {
     await prisma.userBetGroup.delete({
       where: {
         groupId_userId: {
-          userId: userId,
-          groupId: groupId,
+          userId,
+          groupId,
         },
       },
     })

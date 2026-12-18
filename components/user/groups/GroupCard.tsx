@@ -5,7 +5,7 @@ import {
 import { DefaultValues } from '@/constants/constants'
 import { cn } from '@/lib/utils'
 import type { ActiveSeasonAPIResponse } from '@/types/api'
-import { UserBetGroup } from '@/types/domain'
+import { type UserBetGroup } from '@/types/domain'
 import {
   BookOpen,
   Crown,

@@ -35,6 +35,8 @@ model User {
   updatedAt     DateTime       @updatedAt @default(now())
 
   bets          Bet[]
+  specialPicks  BetSpecialPick[]
+  specialPickContests BetSpecialPickContest[]
   userBetGroups UserBetGroup[]
   passwordResetTokens PasswordResetToken[]
   createdGroups BetGroup[]     @relation("GroupCreator")
@@ -111,6 +113,7 @@ model BetGroup {
   userBetGroups UserBetGroup[]
   scoringRuleBetGroups ScoringRuleBetGroup[]
   bets Bet[]
+  specialPicks BetSpecialPick[]
   groupSeasons GroupSeason[]
 
   @@index([createdById])
@@ -141,6 +144,61 @@ model ScoringRuleBetGroup {
   scoringRule     ScoringRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
 
   @@unique([groupId, ruleId])
+}
+
+enum SpecialPickKind {
+  BONUS // favorite team + final position: highest rule points + 1 when right
+  KAMIKAZE // optional: x3 the position's points when right, -(highest + 1) when wrong
+
+  @@map("SpecialPickKind")
+}
+
+enum SpecialPickStatus {
+  ACTIVE
+  DENIED // a group admin rejected the pick (BONUS only): it scores 0
+
+  @@map("SpecialPickStatus")
+}
+
+// Extra pick of a member in one group and season, independent of the main
+// ranking in Bet.predictions. Kept even when the group turns the rule off, so
+// turning it back on restores it (scoring ignores picks of disabled rules).
+model BetSpecialPick {
+  id         String            @id @default(cuid())
+  userId     String
+  groupId    String
+  season     Int
+  kind       SpecialPickKind
+  team       String // Globo Esporte team name
+  position   Int
+  status     SpecialPickStatus @default(ACTIVE)
+  // Not a foreign key: history survives the admin's account.
+  deniedById String?
+  denyNote   String?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt @default(now())
+
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group      BetGroup          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  contests   BetSpecialPickContest[]
+
+  @@unique([userId, groupId, season, kind])
+  @@index([groupId, season])
+}
+
+// A member questioning someone's BONUS pick (e.g. a Remo fan claiming
+// Paysandu). Contesting never changes the score; only an admin denying does.
+model BetSpecialPickContest {
+  id        String   @id @default(cuid())
+  pickId    String
+  userId    String
+  reason    String
+  createdAt DateTime @default(now())
+
+  pick      BetSpecialPick @relation(fields: [pickId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([pickId, userId])
 }
 
 enum SeasonStatus {
@@ -177,6 +235,17 @@ model GroupSeason {
   year           Int
   deadlineAt     DateTime
   rulesSnapshot  Json // array of rules as scored that year
+  // Extra rules, chosen per group AND per season (they may change from one
+  // season to the next). Editable only until `deadlineAt`; then frozen with
+  // the season. Both default to false, so past seasons are unaffected.
+  bonusRuleEnabled    Boolean @default(false)
+  kamikazeRuleEnabled Boolean @default(false)
+  // Customization. null = automatic: highest rule value + 1 (4 with the
+  // default rules). A correct kamikaze is worth `kamikazeMultiplier` x the
+  // points of that exact position (3 = tripled).
+  bonusPoints         Int?
+  kamikazeMultiplier  Int     @default(3)
+  kamikazePenalty     Int?
   closedAt       DateTime?
   // Set when a group admin finalizes the group's season by hand, before the
   // league-wide close: the table the ranking was scored against, and who did
@@ -226,4 +295,14 @@ model RateLimit {
   expiresAt   DateTime
 
   @@index([expiresAt])
+}
+
+/// Última tabela AO VIVO válida raspada do Globo Esporte.
+/// Usada quando a raspagem falha numa instância sem cache em memória.
+/// Tabelas finais continuam em Season.finalStandings.
+model StandingsSnapshot {
+  key       String   @id
+  data      Json
+  fetchedAt DateTime
+  updatedAt DateTime @updatedAt @default(now())
 }

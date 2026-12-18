@@ -25,6 +25,9 @@ vi.mock('@/lib/season', () => ({
 }))
 vi.mock('@/repositories/group-season.repository', () => ({
   ensureGroupSeason: mocks.ensureGroupSeason,
+  NO_SPECIAL_RULES: { bonus: false, kamikaze: false },
+  setGroupSeasonDeadline: vi.fn(),
+  SpecialRulesLockedError: class SpecialRulesLockedError extends Error {},
 }))
 
 import { createNewBetGroup } from '@/repositories/user-bet-group.repository'
@@ -85,7 +88,8 @@ describe('createNewBetGroup (#4)', () => {
       'g1',
       2026,
       DEADLINE,
-      mocks.tx
+      mocks.tx,
+      { bonus: false, kamikaze: false }
     )
     expect(group.isOwner).toBe(true)
     expect(errorLog).not.toHaveBeenCalled()

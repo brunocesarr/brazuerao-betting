@@ -1,7 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { handleAxiosError } from '@/lib/errors/axios-error-handler'
-import { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios'
+import {
+  type AxiosInstance,
+  type AxiosRequestConfig,
+  type AxiosResponse,
+} from 'axios'
 
 // ============================================================================
 // SAFE AXIOS WRAPPERS
@@ -13,7 +17,7 @@ import { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios'
 export async function safeAxios<T = any>(
   apiClient: AxiosInstance,
   config: AxiosRequestConfig,
-  source: string = 'API'
+  source = 'API'
 ): Promise<AxiosResponse<T>> {
   try {
     const response = await apiClient.request<T>(config)
@@ -41,7 +45,7 @@ export async function safeGet<T = any>(
   apiClient: AxiosInstance,
   url: string,
   config?: AxiosRequestConfig,
-  source: string = 'GET'
+  source = 'GET'
 ): Promise<AxiosResponse<T>> {
   return safeAxios<T>(
     apiClient,
@@ -62,7 +66,7 @@ export async function safePost<T = any>(
   url: string,
   data?: any,
   config?: AxiosRequestConfig,
-  source: string = 'POST'
+  source = 'POST'
 ): Promise<AxiosResponse<T>> {
   return safeAxios<T>(
     apiClient,
@@ -84,7 +88,7 @@ export async function safePut<T = any>(
   url: string,
   data?: any,
   config?: AxiosRequestConfig,
-  source: string = 'PUT'
+  source = 'PUT'
 ): Promise<AxiosResponse<T>> {
   return safeAxios<T>(
     apiClient,
@@ -106,7 +110,7 @@ export async function safePatch<T = any>(
   url: string,
   data?: any,
   config?: AxiosRequestConfig,
-  source: string = 'PATCH'
+  source = 'PATCH'
 ): Promise<AxiosResponse<T>> {
   return safeAxios<T>(
     apiClient,
@@ -127,7 +131,7 @@ export async function safeDelete<T = any>(
   apiClient: AxiosInstance,
   url: string,
   config?: AxiosRequestConfig,
-  source: string = 'DELETE'
+  source = 'DELETE'
 ): Promise<AxiosResponse<T>> {
   return safeAxios<T>(
     apiClient,
@@ -146,7 +150,7 @@ export async function safeDelete<T = any>(
 export async function fetchData<T = any>(
   apiClient: AxiosInstance,
   config: AxiosRequestConfig,
-  source: string = 'API'
+  source = 'API'
 ): Promise<T> {
   const response = await safeAxios<T>(apiClient, config, source)
   return response.data

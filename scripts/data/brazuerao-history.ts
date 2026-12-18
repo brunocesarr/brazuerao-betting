@@ -1,5 +1,9 @@
 import { RuleTypeEnum } from '@/constants/constants'
-import { HistoryYear, RuleOverrides, TeamAliases } from '@/lib/history-import'
+import {
+  type HistoryYear,
+  type RuleOverrides,
+  type TeamAliases,
+} from '@/lib/history-import'
 
 /**
  * Brazuerão history from the group's spreadsheets (2023-2025).

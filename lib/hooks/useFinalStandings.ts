@@ -1,5 +1,5 @@
 import { getGroupFinalStandings } from '@/services/brazuerao.service'
-import { FinalStandingsAPIResponse } from '@/types/api'
+import { type FinalStandingsAPIResponse } from '@/types/api'
 import { useEffect, useState } from 'react'
 
 interface FinalStandingsState {

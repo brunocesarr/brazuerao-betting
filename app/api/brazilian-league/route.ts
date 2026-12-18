@@ -2,8 +2,8 @@ import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { getActiveSeasonYear, getSeasonByYear } from '@/lib/season'
 import { isTableComplete } from '@/lib/season-lifecycle'
 import { getStandings } from '@/lib/standings'
-import { TeamPositionAPIResponse } from '@/types/api'
-import { NextRequest, NextResponse } from 'next/server'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { type NextRequest, NextResponse } from 'next/server'
 
 const ALLOWED_ORIGIN =
   process.env.NEXT_PUBLIC_APP_URL ?? 'https://brazuerao-betting.vercel.app'

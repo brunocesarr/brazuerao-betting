@@ -1,14 +1,16 @@
 import { authOptions } from '@/lib/auth'
 import { GroupForbiddenError, isGroupOwner } from '@/lib/group-roles'
+import { parseSpecialSettings } from '@/lib/special-settings'
 import {
   deleteBetGroup,
   existsUser,
   joinBetGroup,
   unfollowBetGroup,
 } from '@/repositories/brazuerao.repository'
+import { SpecialRulesLockedError } from '@/repositories/group-season.repository'
 import { updateBetGroup } from '@/repositories/user-bet-group.repository'
 import { getServerSession } from 'next-auth'
-import { NextRequest, NextResponse } from 'next/server'
+import { type NextRequest, NextResponse } from 'next/server'
 
 export async function DELETE(
   request: NextRequest,
@@ -107,8 +109,18 @@ export async function PATCH(
     }
 
     const { groupId } = await params
+    const payload = await request.json()
     const { name, challenge, isPrivate, deadlineAt, allowPublicViewing } =
-      await request.json()
+      payload
+
+    // Omitted fields leave the season's extra rules as they are.
+    const special = parseSpecialSettings(payload)
+    if (!special.ok) {
+      return NextResponse.json(
+        { error: 'Regras extras inválidas', details: special.issues },
+        { status: 400 }
+      )
+    }
 
     const newUserGroup = await updateBetGroup(
       session.user.id,
@@ -117,11 +129,21 @@ export async function PATCH(
       challenge,
       isPrivate,
       deadlineAt,
-      allowPublicViewing
+      allowPublicViewing,
+      special.settings
     )
     return NextResponse.json(newUserGroup)
   } catch (error) {
     console.error('Update error:', error)
+    if (error instanceof SpecialRulesLockedError) {
+      return NextResponse.json(
+        {
+          error:
+            'As regras extras só podem ser alteradas até o prazo da temporada',
+        },
+        { status: 409 }
+      )
+    }
     if (error instanceof GroupForbiddenError) {
       return NextResponse.json(
         { error: 'Apenas administradores do grupo podem editá-lo' },

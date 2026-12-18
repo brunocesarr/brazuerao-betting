@@ -19,7 +19,11 @@ import {
   getAllRequestStatus,
 } from '@/services/brazuerao.service'
 import { updateGroupRules } from '@/services/rules-admin.service'
-import { GroupTabType, RuleBet, UserBetGroup } from '@/types/domain'
+import {
+  type GroupTabType,
+  type RuleBet,
+  type UserBetGroup,
+} from '@/types/domain'
 import { Clock, Search, ShieldCheck, Users } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useRef, useState } from 'react'

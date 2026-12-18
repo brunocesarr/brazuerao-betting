@@ -3,8 +3,8 @@ import {
   type LeaderboardEntry,
 } from '@/repositories/brazuerao.repository'
 import { calculateScore } from '@/services/scoring.service'
-import { TeamPositionAPIResponse } from '@/types/api'
-import { BetRuleDBModel } from '@/types/entities'
+import { type TeamPositionAPIResponse } from '@/types/api'
+import { type BetRuleDBModel } from '@/types/entities'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 
 /** Per rule type, what differed that year from the rules of --rules-from. */
