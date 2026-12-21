@@ -79,8 +79,10 @@ export default function SaveBar({
   const StatusIcon = status.icon
 
   return (
-    // Safe area: não fica colado no indicador de início do iPhone.
-    <div className="sticky bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-30 sm:bottom-[calc(1rem+env(safe-area-inset-bottom))]">
+    // Below lg the MobileTabBar (4rem + safe area) is fixed at the bottom:
+    // the bar sits right above it. Safe area: não fica colado no indicador
+    // de início do iPhone.
+    <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30 lg:bottom-[calc(1rem+env(safe-area-inset-bottom))]">
       <div className="border-primary-500/30 flex flex-col gap-3 rounded-2xl border bg-[#101718]/95 p-3 shadow-[0_-8px_40px_rgba(0,0,0,0.5)] backdrop-blur-md sm:flex-row sm:items-center sm:justify-between sm:p-4">
         <div className="min-w-0 px-1" aria-live="polite">
           <p

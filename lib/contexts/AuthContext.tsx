@@ -222,27 +222,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   /**
-   * Fetch user-specific data (groups and bets)
+   * Fetch user-specific data (groups and bets).
+   *
+   * `silent` refreshes in the background: the global loading state is not
+   * touched, because this provider renders a full-screen loader while
+   * loading, which would UNMOUNT the current page (the betting page lost its
+   * scroll position and refetched the team list on every save).
    */
-  const fetchUserData = useCallback(async () => {
-    if (!user) return
+  const fetchUserData = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!user) return
 
-    try {
-      setIsLoading(true)
+      try {
+        if (!silent) setIsLoading(true)
 
-      const [groups, bets] = await Promise.all([
-        getBetGroupsByUserId(),
-        getBetByUserId(),
-      ])
+        const [groups, bets] = await Promise.all([
+          getBetGroupsByUserId(),
+          getBetByUserId(),
+        ])
 
-      setUserGroups(groups)
-      setUserBets(bets)
-    } catch (err) {
-      handleError(err, ERROR_MESSAGES.FETCH_USER_DATA)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [user])
+        setUserGroups(groups)
+        setUserBets(bets)
+      } catch (err) {
+        if (silent) {
+          // The action itself succeeded; only the background refresh failed.
+          console.error('[AuthContext]', ERROR_MESSAGES.FETCH_USER_DATA, err)
+        } else {
+          handleError(err, ERROR_MESSAGES.FETCH_USER_DATA)
+        }
+      } finally {
+        if (!silent) setIsLoading(false)
+      }
+    },
+    [user]
+  )
 
   // ============================================================================
   // USER ACTIONS
@@ -603,17 +616,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // ============================================================================
 
   /**
-   * Save user bet predictions
+   * Save user bet predictions.
+   *
+   * No global loading state here: the betting page shows its own "Salvando…"
+   * state, and the full-screen loader would unmount it mid-save.
    */
   const saveMyBet = useCallback(
     async (predictions: string[], groupId: string | null): Promise<boolean> => {
       try {
-        setIsLoading(true)
-
         const savedUserBet = await saveUserBet(predictions, groupId)
 
         if (savedUserBet) {
-          await fetchUserData()
+          await fetchUserData({ silent: true })
 
           showToast({
             type: 'success',
@@ -630,11 +644,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         handleError(err, ERROR_MESSAGES.SAVE_BET)
         return false
-      } finally {
-        setIsLoading(false)
       }
     },
-    [showToast, fetchUserData, userBets]
+    [showToast, fetchUserData]
   )
 
   // ============================================================================

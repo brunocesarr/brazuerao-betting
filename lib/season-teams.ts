@@ -1,5 +1,5 @@
 import { getActiveSeasonYear, getSeasonByYear } from '@/lib/season'
-import { getStandings } from '@/lib/standings'
+import { getPreseasonTeams, getStandings } from '@/lib/standings'
 import { type TeamPositionAPIResponse } from '@/types/api'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 
@@ -7,7 +7,8 @@ import { normalizeTeamName } from '@/utils/team-name.utils'
  * Teams taking part in a season, used to build the betting list.
  *
  * - final:       the season is FINISHED (its frozen final table)
- * - live:        the season's own live table (its league has started)
+ * - live:        the season's own table on the source: its live table once
+ *                the league started, or its pre-season table (0 games)
  * - admin:       list published by an admin (Season.teams)
  * - provisional: previous season's final table (promoted/relegated teams
  *                not updated yet)
@@ -74,10 +75,18 @@ export async function getSeasonTeams(yearArg?: number): Promise<SeasonTeams> {
   }
 
   // 2. The season's own live table (empty while the source still shows the
-  //    previous season's final table).
+  //    previous season's final table or a pre-season table).
   const live = await getStandings(year).catch(() => [])
   if (live.length > 0) {
     return { year, sourceYear: year, source: 'live', teams: live }
+  }
+
+  // 2b. The source already publishes this season's pre-season table (every
+  //     team on 0 games): the official team list, promoted teams included.
+  //     Positions only follow the page order, which is fine for a list.
+  const preseason = await getPreseasonTeams(year).catch(() => [])
+  if (preseason.length > 0) {
+    return { year, sourceYear: year, source: 'live', teams: preseason }
   }
 
   const previous = await getSeasonByYear(year - 1)

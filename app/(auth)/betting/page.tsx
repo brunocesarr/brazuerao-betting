@@ -27,6 +27,7 @@ import { useConfirmDialog } from '@/lib/contexts/DialogContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useToast } from '@/lib/contexts/ToastContext'
 import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
+import { cn } from '@/lib/utils'
 import {
   getActiveSeasonTeams,
   type SeasonTeamsSource,
@@ -58,19 +59,36 @@ import {
 } from '@dnd-kit/sortable'
 import {
   AlertTriangle,
+  ArrowLeftRight,
   CalendarClock,
   DoorClosedLockedIcon,
   GripVertical,
   RefreshCw,
 } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
 /** Keeps dragged rows on the vertical axis (no extra dependency needed). */
 const restrictToVerticalAxis: Modifier = ({ transform }) => ({
   ...transform,
   x: 0,
 })
+
+/** Short haptic tick on Android (iOS Safari ignores it). */
+const vibrate = () => {
+  try {
+    navigator.vibrate?.(12)
+  } catch {
+    // Not supported: haptics are a nice-to-have.
+  }
+}
 
 /**
  * useSearchParams() must sit under a <Suspense> boundary, otherwise the
@@ -89,6 +107,9 @@ interface TeamListInfo {
   source: SeasonTeamsSource
   sourceYear: number
 }
+
+/** drag: handle + arrows + position picker. swap: tap two teams to swap them. */
+type ReorderMode = 'drag' | 'swap'
 
 function BettingContent() {
   const {
@@ -126,6 +147,22 @@ function BettingContent() {
   const [pickerPred, setPickerPred] = useState<TeamPrediction | null>(null)
   /** Unsaved order is stored on this device. */
   const [draftSaved, setDraftSaved] = useState(false)
+  const [reorderMode, setReorderMode] = useState<ReorderMode>('drag')
+  /** First team tapped in swap mode. */
+  const [swapSourceId, setSwapSourceId] = useState<string | null>(null)
+
+  /** Latest load request: answers from older requests are ignored. */
+  const loadRequestRef = useRef(0)
+  /** The target group is chosen once; later data refreshes keep it. */
+  const initializedRef = useRef(false)
+  /** Synchronous double-tap guard (state updates are async). */
+  const savingRef = useRef(false)
+  /** Latest predictions for the screen-reader announcements. */
+  const predictionsRef = useRef<TeamPrediction[]>([])
+  /** Latest loadPredictions, so effects never call a stale closure. */
+  const loadPredictionsRef = useRef<(groupId: string | null) => Promise<void>>(
+    async () => {}
+  )
 
   const { isExpired: isGroupExpired, deadline } = useBetDeadline(
     selectedGroupId,
@@ -140,7 +177,10 @@ function BettingContent() {
   const isExpired = isGroupExpired || isSeasonClosed
   const teamsUnavailable = teamListInfo?.source === 'none'
   const isProvisionalList = teamListInfo?.source === 'provisional'
+  const swapMode = reorderMode === 'swap' && !isExpired
 
+  // Only the handle drags (it has touch-action: none), so the page keeps
+  // scrolling normally on touch; PointerSensor covers mouse, pen and touch.
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
@@ -182,6 +222,10 @@ function BettingContent() {
   const hasSavedBet = savedPredictions.length > 0
   const canReset = hasSavedBet && changedCount > 0 && !isExpired
 
+  const swapSourceName = swapSourceId
+    ? (predictions.find((p) => p.teamId === swapSourceId)?.teamName ?? null)
+    : null
+
   const selectedGroup = userGroups.find(
     (group) => group.groupId === selectedGroupId
   )
@@ -199,74 +243,6 @@ function BettingContent() {
         ? 'closed'
         : 'open'
 
-  useEffect(() => {
-    if (!authLoading && !isSaving) {
-      initializeBettingData()
-    }
-  }, [userBets, userGroups, authLoading])
-
-  useEffect(() => {
-    if (!authLoading && !isSaving) {
-      loadPredictions(selectedGroupId)
-    }
-  }, [selectedGroupId, authLoading])
-
-  // Warn before leaving the page with reordered, unsaved predictions.
-  useEffect(() => {
-    if (!touched || !hasChanges) return
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [touched, hasChanges])
-
-  // Autosave: keep the unsaved order on this device so a dropped connection or
-  // an accidental reload does not lose a 20-team table. Cleared on save/reset.
-  useEffect(() => {
-    if (isExpired || isLoadingBet) return
-    const timer = setTimeout(() => {
-      try {
-        if (touched && hasChanges) {
-          window.localStorage.setItem(
-            currentDraftKey,
-            JSON.stringify({
-              teams: predictions.map((p) => p.teamName),
-              savedAt: Date.now(),
-            })
-          )
-          setDraftSaved(true)
-        } else if (!hasChanges) {
-          window.localStorage.removeItem(currentDraftKey)
-          setDraftSaved(false)
-        }
-      } catch {
-        // Storage full or blocked (private mode): the draft is best-effort.
-        setDraftSaved(false)
-      }
-    }, 400)
-    return () => clearTimeout(timer)
-  }, [
-    predictions,
-    touched,
-    hasChanges,
-    isExpired,
-    isLoadingBet,
-    currentDraftKey,
-  ])
-
-  const initializeBettingData = useCallback(() => {
-    const mostRecentBet = getMostRecentBet(userBets)
-    const mostRecentGroup = getMostRecentGroup()
-    const groupIdParam = params.get('groupId')
-    const initialGroupId =
-      groupIdParam ?? mostRecentBet?.groupId ?? mostRecentGroup?.groupId ?? null
-
-    setSelectedGroupId(initialGroupId)
-    setSaveForAll(!initialGroupId)
-  }, [userBets])
-
   const getMostRecentBet = (
     bets: UserBetAPIResponse[]
   ): UserBetAPIResponse | null => {
@@ -278,24 +254,89 @@ function BettingContent() {
     )[0]
   }
 
-  const getMostRecentGroup = (): UserBetGroup | null => {
-    if (userGroups.length === 0) return null
+  const getMostRecentGroup = (groups: UserBetGroup[]): UserBetGroup | null => {
+    if (groups.length === 0) return null
 
-    return [...userGroups].sort(
+    return [...groups].sort(
       (a, b) =>
         new Date(b.deadlineAt).getTime() - new Date(a.deadlineAt).getTime()
     )[0]
   }
 
+  const initializeBettingData = useCallback(() => {
+    const mostRecentBet = getMostRecentBet(userBets)
+    const mostRecentGroup = getMostRecentGroup(userGroups)
+    const groupIdParam = params.get('groupId')
+    const initialGroupId =
+      groupIdParam ?? mostRecentBet?.groupId ?? mostRecentGroup?.groupId ?? null
+
+    setSelectedGroupId(initialGroupId)
+    setSaveForAll(!initialGroupId)
+  }, [userBets, userGroups, params])
+
+  const findUserBet = (bets: UserBetAPIResponse[], groupId: string | null) => {
+    return bets.find((bet) => bet.groupId === groupId)
+  }
+
+  /**
+   * Lays the team list out in the order of the user's bet. Teams missing
+   * from the bet (e.g. promoted teams) keep their list position and go after
+   * the bet's teams on ties; teams no longer in the list are dropped.
+   * Positions are re-numbered 1..n so they never collide.
+   */
+  const createPredictions = (
+    brazilianTable: TeamPositionAPIResponse[],
+    userBet?: UserBetAPIResponse
+  ): TeamPrediction[] => {
+    const betIndex = new Map(
+      (userBet?.predictions ?? []).map((name, index) => [
+        normalizeTeamName(name),
+        index,
+      ])
+    )
+
+    const rows = brazilianTable.map(
+      (team: TeamPositionAPIResponse, index: number) => {
+        const predIndex = betIndex.get(normalizeTeamName(team.name))
+        return {
+          inBet: predIndex !== undefined,
+          prediction: {
+            teamId: String(index),
+            teamName: team.name,
+            position: predIndex !== undefined ? predIndex + 1 : team.position,
+            shieldUrl: team.shield,
+          },
+        }
+      }
+    )
+
+    return rows
+      .sort(
+        (a, b) =>
+          a.prediction.position - b.prediction.position ||
+          Number(b.inBet) - Number(a.inBet)
+      )
+      .map((row, index) => ({ ...row.prediction, position: index + 1 }))
+  }
+
   const loadPredictions = useCallback(
     async (groupId: string | null) => {
+      // Switching groups quickly fires several loads: only the latest one
+      // may touch the state, or an older answer could show (and then save)
+      // the wrong group's order.
+      const requestId = ++loadRequestRef.current
+      const isStale = () => requestId !== loadRequestRef.current
+
       try {
         setIsLoadingBet(true)
         setTouched(false)
+        setSwapSourceId(null)
 
         // Teams of the ACTIVE season (not just whatever the live source
         // shows, which is last year's table until the new league starts).
         const seasonTeams = await getActiveSeasonTeams()
+        if (isStale()) return
+
         const brazilianTable = seasonTeams.teams
         const userBet = findUserBet(userBets, groupId)
         const predictions = createPredictions(brazilianTable, userBet)
@@ -362,6 +403,7 @@ function BettingContent() {
           })
         }
       } catch (error) {
+        if (isStale()) return
         console.error('Failed to load predictions:', error)
         showToast({
           message: 'Erro ao carregar previsões',
@@ -373,56 +415,98 @@ function BettingContent() {
         setPredictions([])
         setSavedPredictions([])
       } finally {
-        setIsLoadingBet(false)
+        if (!isStale()) setIsLoadingBet(false)
       }
     },
     [userBets, isExpired, saveForAll, showToast, user?.id, seasonYear]
   )
 
-  const findUserBet = (bets: UserBetAPIResponse[], groupId: string | null) => {
-    return bets.find((bet) => bet.groupId === groupId)
-  }
+  // ==========================================================================
+  // EFFECTS
+  // ==========================================================================
 
-  /**
-   * Lays the team list out in the order of the user's bet. Teams missing
-   * from the bet (e.g. promoted teams) keep their list position and go after
-   * the bet's teams on ties; teams no longer in the list are dropped.
-   * Positions are re-numbered 1..n so they never collide.
-   */
-  const createPredictions = (
-    brazilianTable: TeamPositionAPIResponse[],
-    userBet?: UserBetAPIResponse
-  ): TeamPrediction[] => {
-    const betIndex = new Map(
-      (userBet?.predictions ?? []).map((name, index) => [
-        normalizeTeamName(name),
-        index,
-      ])
-    )
+  useEffect(() => {
+    loadPredictionsRef.current = loadPredictions
+  }, [loadPredictions])
 
-    const rows = brazilianTable.map(
-      (team: TeamPositionAPIResponse, index: number) => {
-        const predIndex = betIndex.get(normalizeTeamName(team.name))
-        return {
-          inBet: predIndex !== undefined,
-          prediction: {
-            teamId: String(index),
-            teamName: team.name,
-            position: predIndex !== undefined ? predIndex + 1 : team.position,
-            shieldUrl: team.shield,
-          },
+  useEffect(() => {
+    predictionsRef.current = predictions
+  }, [predictions])
+
+  // Pick the target group once. Refreshes after a save must not move the
+  // user to another group (or switch "save for all" off); only re-pick if
+  // the selected group disappeared (left/deleted).
+  useEffect(() => {
+    if (authLoading || isSaving) return
+    const selectionGone =
+      selectedGroupId !== null &&
+      !userGroups.some((group) => group.groupId === selectedGroupId)
+    if (initializedRef.current && !selectionGone) return
+    initializedRef.current = true
+    initializeBettingData()
+  }, [
+    userBets,
+    userGroups,
+    authLoading,
+    isSaving,
+    selectedGroupId,
+    initializeBettingData,
+  ])
+
+  useEffect(() => {
+    if (!authLoading && !savingRef.current) {
+      void loadPredictionsRef.current(selectedGroupId)
+    }
+  }, [selectedGroupId, authLoading])
+
+  // Warn before leaving the page with reordered, unsaved predictions.
+  useEffect(() => {
+    if (!touched || !hasChanges) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [touched, hasChanges])
+
+  // Autosave: keep the unsaved order on this device so a dropped connection or
+  // an accidental reload does not lose a 20-team table. Cleared on save/reset.
+  useEffect(() => {
+    if (isExpired || isLoadingBet) return
+    const timer = setTimeout(() => {
+      try {
+        if (touched && hasChanges) {
+          window.localStorage.setItem(
+            currentDraftKey,
+            JSON.stringify({
+              teams: predictions.map((p) => p.teamName),
+              savedAt: Date.now(),
+            })
+          )
+          setDraftSaved(true)
+        } else if (!hasChanges) {
+          window.localStorage.removeItem(currentDraftKey)
+          setDraftSaved(false)
         }
+      } catch {
+        // Storage full or blocked (private mode): the draft is best-effort.
+        setDraftSaved(false)
       }
-    )
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [
+    predictions,
+    touched,
+    hasChanges,
+    isExpired,
+    isLoadingBet,
+    currentDraftKey,
+  ])
 
-    return rows
-      .sort(
-        (a, b) =>
-          a.prediction.position - b.prediction.position ||
-          Number(b.inBet) - Number(a.inBet)
-      )
-      .map((row, index) => ({ ...row.prediction, position: index + 1 }))
-  }
+  // ==========================================================================
+  // HANDLERS
+  // ==========================================================================
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -442,6 +526,7 @@ function BettingContent() {
           position: idx + 1,
         }))
       })
+      vibrate()
     },
     [isExpired]
   )
@@ -479,9 +564,49 @@ function BettingContent() {
       if (from === -1 || position - 1 === from) return
       setTouched(true)
       setPredictions((items) => moveToIndex(items, from, position - 1))
+      vibrate()
     },
     [isExpired, pickerPred, predictions]
   )
+
+  /**
+   * Swap mode: first tap selects a team, second tap swaps both. Much faster
+   * than dragging a team across the whole table on a phone.
+   */
+  const handleSwapTap = useCallback(
+    (pred: TeamPrediction) => {
+      if (isExpired) return
+
+      if (!swapSourceId) {
+        setSwapSourceId(pred.teamId)
+        vibrate()
+        return
+      }
+      if (swapSourceId === pred.teamId) {
+        setSwapSourceId(null)
+        return
+      }
+
+      const sourceId = swapSourceId
+      setSwapSourceId(null)
+      setTouched(true)
+      setPredictions((items) => {
+        const a = items.findIndex((item) => item.teamId === sourceId)
+        const b = items.findIndex((item) => item.teamId === pred.teamId)
+        if (a === -1 || b === -1) return items
+        const next = [...items]
+        ;[next[a], next[b]] = [next[b], next[a]]
+        return next.map((item, idx) => ({ ...item, position: idx + 1 }))
+      })
+      vibrate()
+    },
+    [isExpired, swapSourceId]
+  )
+
+  const changeReorderMode = useCallback((mode: ReorderMode) => {
+    setReorderMode(mode)
+    setSwapSourceId(null)
+  }, [])
 
   /** Back to the last saved bet. */
   const resetChanges = useCallback(() => {
@@ -489,6 +614,7 @@ function BettingContent() {
     setPredictions(savedPredictions)
     setTouched(false)
     setDraftSaved(false)
+    setSwapSourceId(null)
     try {
       window.localStorage.removeItem(currentDraftKey)
     } catch {
@@ -497,7 +623,7 @@ function BettingContent() {
   }, [isExpired, savedPredictions, currentDraftKey])
 
   const handleSubmit = async () => {
-    if (isExpired) return
+    if (isExpired || savingRef.current) return
 
     if (!saveForAll && !selectedGroupId) {
       showToast({
@@ -516,9 +642,10 @@ function BettingContent() {
       variant: 'info',
     })
 
-    if (!result) return
+    if (!result || savingRef.current) return
 
     try {
+      savingRef.current = true
       setIsSaving(true)
 
       const success = await saveMyBet(
@@ -531,12 +658,15 @@ function BettingContent() {
         setBetOutdated(false)
         setTouched(false)
         setDraftSaved(false)
+        setSwapSourceId(null)
         try {
           window.localStorage.removeItem(currentDraftKey)
         } catch {
           // ignore
         }
       }
+      // On failure saveMyBet already shows the error toast; the draft stays
+      // on this device so nothing is lost.
     } catch (error) {
       console.error('Failed to save bet:', error)
       showToast({
@@ -544,6 +674,7 @@ function BettingContent() {
         type: 'error',
       })
     } finally {
+      savingRef.current = false
       setIsSaving(false)
     }
   }
@@ -584,12 +715,16 @@ function BettingContent() {
     return 'Você pode editar sua aposta a qualquer momento durante a temporada'
   }
 
-  /** Screen-reader messages in Portuguese for keyboard drag and drop. */
+  /**
+   * Screen-reader messages in Portuguese for keyboard drag and drop.
+   * Reads the latest order from a ref, so the DndContext does not get a new
+   * object (and re-render) on every reorder.
+   */
   const dndAccessibility = useMemo(() => {
     const nameOf = (id: UniqueIdentifier) =>
-      predictions.find((p) => p.teamId === id)?.teamName ?? 'Time'
+      predictionsRef.current.find((p) => p.teamId === id)?.teamName ?? 'Time'
     const positionOf = (id: UniqueIdentifier) =>
-      predictions.findIndex((p) => p.teamId === id) + 1
+      predictionsRef.current.findIndex((p) => p.teamId === id) + 1
 
     const announcements: Announcements = {
       onDragStart: ({ active }) =>
@@ -613,7 +748,7 @@ function BettingContent() {
           'Para pegar um time, pressione espaço ou enter. Use as setas para mover, espaço ou enter para soltar e Esc para cancelar.',
       },
     }
-  }, [predictions])
+  }, [])
 
   const emptyStateByDeadlineExpired = () => {
     return userGroups.length <= 1 ? (
@@ -636,6 +771,14 @@ function BettingContent() {
   if (authLoading) {
     return <LoadingState message="Carregando..." />
   }
+
+  const modeButton = (active: boolean) =>
+    cn(
+      'flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors sm:flex-none sm:text-sm',
+      active
+        ? 'bg-primary-500 text-white shadow'
+        : 'text-gray-300 hover:bg-white/10'
+    )
 
   return (
     <div className="min-h-screen bg-[#1a1a1a] pt-6 pb-10 sm:pt-10">
@@ -762,9 +905,23 @@ function BettingContent() {
                     >
                       Sua classificação
                     </h2>
-                    <p className="mt-1 flex items-center gap-1.5 text-xs text-gray-400 sm:text-sm">
+                    <p
+                      aria-live="polite"
+                      className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-gray-400 sm:text-sm"
+                    >
                       {isExpired ? (
                         'Visualização da sua aposta'
+                      ) : swapMode ? (
+                        swapSourceName ? (
+                          <>
+                            Agora toque no time que vai trocar de lugar com{' '}
+                            <strong className="text-yellow-200">
+                              {swapSourceName}
+                            </strong>
+                          </>
+                        ) : (
+                          'Toque em um time e depois em outro para trocar os dois de lugar'
+                        )
                       ) : (
                         <>
                           Arraste pela alça
@@ -776,6 +933,33 @@ function BettingContent() {
                   </div>
                   <ZoneLegend />
                 </div>
+
+                {!isExpired && (
+                  <div
+                    role="group"
+                    aria-label="Como reordenar os times"
+                    className="mb-3 flex rounded-xl border border-white/10 bg-black/30 p-1 sm:inline-flex"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={reorderMode === 'drag'}
+                      onClick={() => changeReorderMode('drag')}
+                      className={modeButton(reorderMode === 'drag')}
+                    >
+                      <GripVertical className="h-4 w-4" aria-hidden />
+                      Arrastar
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={reorderMode === 'swap'}
+                      onClick={() => changeReorderMode('swap')}
+                      className={modeButton(reorderMode === 'swap')}
+                    >
+                      <ArrowLeftRight className="h-4 w-4" aria-hidden />
+                      Tocar e trocar
+                    </button>
+                  </div>
+                )}
 
                 <DndContext
                   sensors={sensors}
@@ -802,6 +986,10 @@ function BettingContent() {
                             disabled={isExpired}
                             moveTeam={moveTeam}
                             onPickPosition={setPickerPred}
+                            swapMode={swapMode}
+                            isSwapSource={swapSourceId === pred.teamId}
+                            swapSourceName={swapSourceName}
+                            onSwapTap={handleSwapTap}
                             delta={
                               hasSavedBet && savedPosition !== undefined
                                 ? savedPosition - pred.position

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { sendOpsAlert } from '@/lib/ops-alert'
 import { type TeamPositionAPIResponse } from '@/types/api'
+import { isPreseasonTable } from '@/utils/standings-table.utils'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 import axios from 'axios'
 
@@ -65,6 +66,58 @@ const layoutError = (detail: string) =>
       'use o fechamento manual com `standings` se precisar.'
   )
 
+/**
+ * True when `sorted` (positions in ascending order) is a ranking with ties:
+ * it starts at 1 and every value either repeats the previous one (a tie) or
+ * is where the next group must start.
+ */
+const followsRanking = (
+  sorted: number[],
+  nextGroupStart: (index: number, previous: number) => number
+) =>
+  sorted[0] === 1 &&
+  sorted.every(
+    (position, index) =>
+      index === 0 ||
+      position === sorted[index - 1] ||
+      position === nextGroupStart(index, sorted[index - 1])
+  )
+
+/**
+ * The source gives fully tied teams the same position: everybody is 1st
+ * before the league starts, and 0-0 draws tie teams in the first rounds.
+ * When the positions are a consistent ranking with ties (competition
+ * 1,1,3 or dense 1,1,2), the page order breaks the ties and positions are
+ * re-numbered 1..n. Anything else is returned untouched, so validateTable
+ * still reports it as a layout problem.
+ */
+function resolveTiedPositions(
+  table: TeamPositionAPIResponse[]
+): TeamPositionAPIResponse[] {
+  const n = table.length
+  const inRange = table.every(
+    (team) =>
+      Number.isInteger(team.position) &&
+      team.position >= 1 &&
+      team.position <= n
+  )
+  if (!inRange) return table
+  if (new Set(table.map((team) => team.position)).size === n) return table
+
+  // Stable: inside a tie, keep the order the page shows.
+  const ordered = table
+    .map((team, index) => ({ team, index }))
+    .sort((a, b) => a.team.position - b.team.position || a.index - b.index)
+    .map(({ team }) => team)
+  const sorted = ordered.map((team) => team.position)
+
+  const isCompetition = followsRanking(sorted, (index) => index + 1)
+  const isDense = followsRanking(sorted, (_, previous) => previous + 1)
+  if (!isCompetition && !isDense) return table
+
+  return ordered.map((team, index) => ({ ...team, position: index + 1 }))
+}
+
 /** Throws when the scraped table is not a plausible league table. */
 function validateTable(table: TeamPositionAPIResponse[]) {
   const problems: string[] = []
@@ -114,6 +167,7 @@ function validateTable(table: TeamPositionAPIResponse[]) {
 
 /**
  * Extracts and validates the league table from the Globo Esporte page HTML.
+ * Ties (pre-season table, early rounds) are resolved in the page order.
  * Exported for tests.
  */
 export function parseGloboStandings(html: string): TeamPositionAPIResponse[] {
@@ -133,13 +187,14 @@ export function parseGloboStandings(html: string): TeamPositionAPIResponse[] {
     throw layoutError('Tabela de classificação vazia ou em formato inesperado')
   }
 
-  const table: TeamPositionAPIResponse[] = classificacao.map((team: any) => ({
+  const rows: TeamPositionAPIResponse[] = classificacao.map((team: any) => ({
     position: Number(team?.ordem),
     played: Number(team?.jogos),
     name: String(team?.nome_popular ?? '').trim(),
     shield: typeof team?.escudo === 'string' ? team.escudo : undefined,
   }))
 
+  const table = resolveTiedPositions(rows)
   validateTable(table)
   return table
 }
@@ -203,7 +258,10 @@ async function scrapeStandings(): Promise<TeamPositionAPIResponse[]> {
   })
   const table = parseGloboStandings(data)
   // Runs only on a real scrape (the shared cache skips this function).
-  await persistSnapshot(table)
+  // A pre-season table (0 games) is never persisted: it is worthless as a
+  // fallback and would overwrite the previous season's final table, which
+  // may still be needed to close that season manually.
+  if (!isPreseasonTable(table)) await persistSnapshot(table)
   return table
 }
 

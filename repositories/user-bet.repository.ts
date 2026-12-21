@@ -21,6 +21,14 @@ export class DefaultBetNotFoundError extends Error {
   }
 }
 
+/** Two writes raced on the same (userId, groupId, season) row twice in a row. */
+export class BetConflictError extends Error {
+  constructor(message = 'Concurrent bet write.') {
+    super(message)
+    this.name = 'BetConflictError'
+  }
+}
+
 // MARK: - Bets
 export const getUserBets = async (
   userId: string,
@@ -124,33 +132,39 @@ export const updateGroupIdForDefaultUserBet = async (
     await assertGroupMember(userId, groupId)
     await validateGroupDeadline(groupId, season)
 
-    return await prisma.$transaction(async (tx) => {
-      const defaultBets = await tx.bet.findMany({
-        where: { userId, season, groupId: null },
-        orderBy: { updatedAt: 'desc' },
-      })
-      const [latest, ...stale] = defaultBets
-      if (!latest) throw new DefaultBetNotFoundError()
-
-      if (stale.length > 0) {
-        await tx.bet.deleteMany({
-          where: { id: { in: stale.map((bet) => bet.id) } },
+    return await withUniqueRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const defaultBets = await tx.bet.findMany({
+          where: { userId, season, groupId: null },
+          orderBy: { updatedAt: 'desc' },
         })
-      }
+        const [latest, ...stale] = defaultBets
+        if (!latest) throw new DefaultBetNotFoundError()
 
-      // A bet in this group already exists: it wins, and the default bet is
-      // kept for the user's other groups (nothing is silently lost).
-      const groupBet = await tx.bet.findFirst({
-        where: { userId, season, groupId },
-      })
-      if (groupBet) return parseBetPredictions([groupBet])
+        if (stale.length > 0) {
+          await tx.bet.deleteMany({
+            where: { id: { in: stale.map((bet) => bet.id) } },
+          })
+        }
 
-      const updatedBet = await tx.bet.update({
-        where: { id: latest.id },
-        data: { groupId },
+        // A bet in this group already exists: it wins, and the default bet
+        // is kept for the user's other groups (nothing is silently lost).
+        const groupBet = await tx.bet.findFirst({
+          where: { userId, season, groupId },
+        })
+        if (groupBet) return parseBetPredictions([groupBet])
+
+        const updatedBet = await tx.bet.update({
+          where: { id: latest.id },
+          data: { groupId },
+        })
+
+        // Last check before commit: the write only lands while still open.
+        await assertGroupStillOpen(tx, groupId, season)
+
+        return parseBetPredictions([updatedBet])
       })
-      return parseBetPredictions([updatedBet])
-    })
+    )
   } catch (error) {
     console.error('Update group id for user bet error:', error)
     throw error
@@ -164,34 +178,43 @@ const handleGroupBet = async (
   validatedData: { predictions: string[]; season: number }
 ): Promise<UserBetDBModel> => {
   await assertGroupMember(userId, groupId)
+  // Fast path: reject before opening a transaction.
   await validateGroupDeadline(groupId, validatedData.season)
 
   // Read and write together: no duplicate row. The default bet is not
   // touched here; it stays available for the user's other groups.
-  return prisma.$transaction(async (tx) => {
-    const existingBet = await tx.bet.findFirst({
-      where: { userId, season: validatedData.season, groupId },
-    })
-
-    if (existingBet) {
-      return tx.bet.update({
-        where: { id: existingBet.id },
-        data: {
-          predictions: validatedData.predictions,
-          updatedAt: new Date(),
-        },
+  // A double tap can still race two creates: the unique index rejects the
+  // second one (P2002) and the retry turns it into an update.
+  return withUniqueRetry(() =>
+    prisma.$transaction(async (tx) => {
+      const existingBet = await tx.bet.findFirst({
+        where: { userId, season: validatedData.season, groupId },
       })
-    }
 
-    return tx.bet.create({
-      data: {
-        userId,
-        groupId,
-        season: validatedData.season,
-        predictions: validatedData.predictions,
-      },
+      const bet = existingBet
+        ? await tx.bet.update({
+            where: { id: existingBet.id },
+            data: {
+              predictions: validatedData.predictions,
+              updatedAt: new Date(),
+            },
+          })
+        : await tx.bet.create({
+            data: {
+              userId,
+              groupId,
+              season: validatedData.season,
+              predictions: validatedData.predictions,
+            },
+          })
+
+      // Re-checked inside the transaction, right before commit: a deadline
+      // that passed (or was closed by an admin) meanwhile rolls it back.
+      await assertGroupStillOpen(tx, groupId, validatedData.season)
+
+      return bet
     })
-  })
+  )
 }
 
 const validateGroupDeadline = async (groupId: string, season: number) => {
@@ -199,6 +222,57 @@ const validateGroupDeadline = async (groupId: string, season: number) => {
 
   if (deadlineAt.getTime() <= Date.now()) {
     throw new BetDeadlineError()
+  }
+}
+
+/**
+ * Same rule as getOpenGroupIds, read on the transaction: the season's
+ * GroupSeason deadline (legacy BetGroup fallback) and never a finalized
+ * group season.
+ */
+const assertGroupStillOpen = async (
+  tx: Tx,
+  groupId: string,
+  season: number
+): Promise<void> => {
+  const groupSeason = await tx.groupSeason.findFirst({
+    where: { groupId, year: season },
+    select: { deadlineAt: true, closedAt: true },
+  })
+  if (groupSeason?.closedAt) throw new BetDeadlineError()
+
+  const deadline =
+    groupSeason?.deadlineAt ??
+    (
+      await tx.betGroup.findUnique({
+        where: { id: groupId },
+        select: { deadlineAt: true },
+      })
+    )?.deadlineAt
+
+  if (!deadline || deadline.getTime() <= Date.now()) {
+    throw new BetDeadlineError()
+  }
+}
+
+const isUniqueViolation = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === 'P2002'
+
+/** Runs `operation` once more after a unique-constraint race. */
+const withUniqueRetry = async <T>(operation: () => Promise<T>): Promise<T> => {
+  try {
+    return await operation()
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error
+  }
+
+  try {
+    return await operation()
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new BetConflictError()
+    throw error
   }
 }
 
@@ -246,43 +320,51 @@ const updateAndCreateNonExpiredBets = async (
 ): Promise<UserBetDBModel[]> => {
   // One transaction: if anything fails, the default bet is not lost, and
   // the open groups are read on the same snapshot that is written.
-  return prisma.$transaction(async (tx) => {
-    const openGroupIds = await getOpenGroupIds(tx, userId, season)
-    if (openGroupIds.length === 0) {
-      throw new BetDeadlineError()
-    }
+  return withUniqueRetry(() =>
+    prisma.$transaction(async (tx) => {
+      const openGroupIds = await getOpenGroupIds(tx, userId, season)
+      if (openGroupIds.length === 0) {
+        throw new BetDeadlineError()
+      }
 
-    // These predictions now apply to every open group: they supersede the
-    // default bet.
-    await tx.bet.deleteMany({ where: { userId, season, groupId: null } })
+      // These predictions now apply to every open group: they supersede the
+      // default bet.
+      await tx.bet.deleteMany({ where: { userId, season, groupId: null } })
 
-    const betsToUpdate = await tx.bet.findMany({
-      where: { userId, season, groupId: { in: openGroupIds } },
-      select: { id: true, groupId: true },
+      const betsToUpdate = await tx.bet.findMany({
+        where: { userId, season, groupId: { in: openGroupIds } },
+        select: { id: true, groupId: true },
+      })
+      const groupIdsWithBet = new Set(betsToUpdate.map((bet) => bet.groupId))
+      const groupIdsWithoutBet = openGroupIds.filter(
+        (groupId) => !groupIdsWithBet.has(groupId)
+      )
+
+      const updatedBets = await tx.bet.updateManyAndReturn({
+        where: { id: { in: betsToUpdate.map((bet) => bet.id) } },
+        data: {
+          predictions,
+          updatedAt: new Date(),
+        },
+      })
+      const createdBets = await tx.bet.createManyAndReturn({
+        data: groupIdsWithoutBet.map((groupId) => ({
+          userId,
+          groupId,
+          season,
+          predictions,
+        })),
+      })
+
+      // Last check before commit: every written group must still be open.
+      const stillOpen = new Set(await getOpenGroupIds(tx, userId, season))
+      if (openGroupIds.some((groupId) => !stillOpen.has(groupId))) {
+        throw new BetDeadlineError()
+      }
+
+      return [...updatedBets, ...createdBets]
     })
-    const groupIdsWithBet = new Set(betsToUpdate.map((bet) => bet.groupId))
-    const groupIdsWithoutBet = openGroupIds.filter(
-      (groupId) => !groupIdsWithBet.has(groupId)
-    )
-
-    const updatedBets = await tx.bet.updateManyAndReturn({
-      where: { id: { in: betsToUpdate.map((bet) => bet.id) } },
-      data: {
-        predictions,
-        updatedAt: new Date(),
-      },
-    })
-    const createdBets = await tx.bet.createManyAndReturn({
-      data: groupIdsWithoutBet.map((groupId) => ({
-        userId,
-        groupId,
-        season,
-        predictions,
-      })),
-    })
-
-    return [...updatedBets, ...createdBets]
-  })
+  )
 }
 
 const parseBetPredictions = (bets: UserBetDBModel[]): UserBetDBModel[] => {

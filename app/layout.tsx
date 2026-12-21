@@ -14,6 +14,9 @@ export const viewport: Viewport = {
 // rollover shows up without a redeploy.
 export const revalidate = 3600
 
+/** Root element tag (renders exactly the same as writing the tag inline). */
+const Html = 'html'
+
 export async function generateMetadata(): Promise<Metadata> {
   let year = new Date().getFullYear()
   try {
@@ -23,13 +26,19 @@ export async function generateMetadata(): Promise<Metadata> {
   }
 
   return {
-    title: `Brazuerao Apostas - ${year}`,
-    description: `Bet on the final standings of Brasileirão Serie A ${year}`,
+    title: `Brazuerão Apostas - ${year}`,
+    description: `Bolão da classificação final do Brasileirão Série A ${year}`,
     applicationName: 'Brazuerão',
     appleWebApp: {
       capable: true,
       title: 'Brazuerão',
       statusBarStyle: 'black-translucent',
+    },
+    // iOS turns scores, dates and positions into phone/address links.
+    formatDetection: {
+      telephone: false,
+      email: false,
+      address: false,
     },
     icons: { apple: '/pwa-icon/180' },
   }
@@ -41,8 +50,10 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html
-      lang="en"
+    // pt-BR: the content is Portuguese. With "en", mobile Chrome offered to
+    // translate every page and screen readers used the wrong voice.
+    <Html
+      lang="pt-BR"
       suppressHydrationWarning
       data-lt-installed="true"
       data-scroll-behavior="smooth"
@@ -51,6 +62,6 @@ export default function RootLayout({
       <body suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
-    </html>
+    </Html>
   )
 }

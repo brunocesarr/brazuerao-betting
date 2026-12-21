@@ -1,7 +1,9 @@
 'use client'
 
 import Footer from '@/components/Footer'
+import MobileTabBar from '@/components/MobileTabBar'
 import Navbar from '@/components/Navbar'
+import ServiceWorkerRegister from '@/components/shared/ServiceWorkerRegister'
 import { ConfirmDialogProvider } from '@/lib/contexts/DialogContext'
 import { SeasonProvider } from '@/lib/contexts/SeasonContext'
 import { ToastProvider } from '@/lib/contexts/ToastContext'
@@ -14,6 +16,7 @@ import { SessionProvider } from 'next-auth/react'
  *
  * The flex column keeps the footer at the bottom on short pages; the
  * content wrapper is the target of the navbar's "skip to content" link.
+ * On phones the MobileTabBar adds its own spacer after the footer.
  */
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
@@ -32,11 +35,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
                   {children}
                 </div>
                 <Footer />
+                <MobileTabBar />
               </div>
             </SeasonProvider>
           </SessionProvider>
         </ToastProvider>
       </ConfirmDialogProvider>
+      <ServiceWorkerRegister />
       <Analytics />
     </>
   )
