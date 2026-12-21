@@ -1,9 +1,7 @@
 'use client'
 
 import { EmptyState } from '@/components/leaderboard/EmptyState'
-import ExportGroupPDFDropdown from '@/components/leaderboard/ExportGroupPDFButton'
 import { GroupHistory } from '@/components/leaderboard/GroupHistory'
-import HeadToHeadSection from '@/components/leaderboard/HeadToHeadSection'
 import { InfoCard } from '@/components/leaderboard/InfoCard'
 import LeaderboardFilters from '@/components/leaderboard/LeaderboardFilters'
 import LeaderboardHero, {
@@ -13,7 +11,6 @@ import { LeaderboardTable } from '@/components/leaderboard/LeaderboardTable'
 import MyRankBar from '@/components/leaderboard/MyRankBar'
 import { PastSeasonBanner } from '@/components/leaderboard/PastSeasonBanner'
 import Podium from '@/components/leaderboard/Podium'
-import RecapShareButton from '@/components/leaderboard/RecapShareButton'
 import { SummaryCards } from '@/components/leaderboard/SummaryCards'
 import { LoadingState } from '@/components/shared/LoadingState'
 import OfflineBanner from '@/components/shared/OfflineBanner'
@@ -26,7 +23,42 @@ import localStorageService from '@/services/local-storage.service'
 import type { RuleBet } from '@/types/domain'
 import type { LeaderboardColumnRule } from '@/types/leaderboard.types'
 import { FileDown, Info, Lock } from 'lucide-react'
+import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useState } from 'react'
+
+/**
+ * Below-the-fold / on-demand features load in their own chunks, so the
+ * ranking does not ship them up front. The PDF export carries jsPDF +
+ * autotable (hundreds of KB) that most phone users never use.
+ */
+const ExportGroupPDFDropdown = dynamic(
+  () => import('@/components/leaderboard/ExportGroupPDFButton'),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        aria-hidden
+        className="h-11 w-full animate-pulse rounded-xl bg-white/5 sm:w-44"
+      />
+    ),
+  }
+)
+const HeadToHeadSection = dynamic(
+  () => import('@/components/leaderboard/HeadToHeadSection'),
+  { ssr: false }
+)
+const RecapShareButton = dynamic(
+  () => import('@/components/leaderboard/RecapShareButton'),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        aria-hidden
+        className="h-11 w-full animate-pulse rounded-xl bg-white/5 sm:w-44"
+      />
+    ),
+  }
+)
 
 const SEARCH_MIN_PLAYERS = 7
 

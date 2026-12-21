@@ -1,6 +1,7 @@
 import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { getActiveSeasonYear, getSeasonByYear } from '@/lib/season'
 import { type TeamPositionAPIResponse } from '@/types/api'
+import { isPreseasonTable } from '@/utils/standings-table.utils'
 
 /** Case/accent/whitespace-insensitive team name, for table comparisons. */
 export const normalizeTeamName = (name: string) =>
@@ -37,15 +38,38 @@ export async function isPreviousSeasonTable(
 }
 
 /**
- * Live table for `year`, or an empty table while the source still shows the
- * previous season (the new league has not started yet).
+ * Live table for `year`, or an empty table when the source has no games
+ * for it yet:
+ * - it still shows the previous season's final table, or
+ * - it shows a pre-season table (every team on 0 games, all tied). That
+ *   table may even belong to the NEXT season (the source rolls over as
+ *   soon as a league ends), so it is never scored nor used to close.
  */
 export async function getLiveStandings(
   year: number,
   options: { fresh?: boolean } = {}
 ): Promise<TeamPositionAPIResponse[]> {
   const live = await fetchGloboStandings(options)
+  if (isPreseasonTable(live)) return []
   return (await isPreviousSeasonTable(live, year)) ? [] : live
+}
+
+/**
+ * Teams of `year` from the source's pre-season table (0 games), used only
+ * as the season's team list for betting. Only for the active season while
+ * it has not been played (UPCOMING/OPEN): for a LOCKED or FINISHED season a
+ * 0-game table on the source is already the next season's.
+ */
+export async function getPreseasonTeams(
+  year: number
+): Promise<TeamPositionAPIResponse[]> {
+  if (year !== (await getActiveSeasonYear())) return []
+
+  const season = await getSeasonByYear(year)
+  if (season?.status === 'LOCKED' || season?.status === 'FINISHED') return []
+
+  const live = await fetchGloboStandings()
+  return isPreseasonTable(live) ? live : []
 }
 
 /**

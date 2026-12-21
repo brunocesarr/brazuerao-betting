@@ -278,6 +278,7 @@ export default function Navbar() {
   const isUserMenuOpen = userMenuOpenAt === pathname
 
   const userMenuRef = useRef<HTMLDivElement>(null)
+  const mobileMenuRef = useRef<HTMLDivElement>(null)
   const mobileMenuId = useId()
   const userMenuId = useId()
 
@@ -331,14 +332,34 @@ export default function Navbar() {
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [isUserMenuOpen])
 
-  // Trava o scroll do body com o menu mobile aberto
+  // Trava o scroll da página com o menu mobile aberto. Só `body` não basta
+  // no iOS Safari: trava também o elemento raiz, corta o "bounce"
+  // (overscroll) e o backdrop recebe `touch-action: none`.
   useEffect(() => {
     if (!isMobileMenuOpen) return
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = previous
+    const { body, documentElement: root } = document
+    const previous = {
+      bodyOverflow: body.style.overflow,
+      rootOverflow: root.style.overflow,
+      rootOverscroll: root.style.overscrollBehavior,
     }
+    body.style.overflow = 'hidden'
+    root.style.overflow = 'hidden'
+    root.style.overscrollBehavior = 'none'
+    return () => {
+      body.style.overflow = previous.bodyOverflow
+      root.style.overflow = previous.rootOverflow
+      root.style.overscrollBehavior = previous.rootOverscroll
+    }
+  }, [isMobileMenuOpen])
+
+  // Leva o foco para dentro do menu ao abrir (leitores de tela e teclado).
+  useEffect(() => {
+    if (!isMobileMenuOpen) return
+    const first = mobileMenuRef.current?.querySelector<HTMLElement>(
+      'a[href], button:not([disabled])'
+    )
+    first?.focus({ preventScroll: true })
   }, [isMobileMenuOpen])
 
   // Fecha o menu mobile ao girar/redimensionar para desktop
@@ -385,7 +406,7 @@ export default function Navbar() {
         <div
           aria-hidden
           onClick={closeMenus}
-          className="fixed inset-0 bg-primary-900/50 backdrop-blur-[2px] animate-in fade-in duration-200 lg:hidden"
+          className="fixed inset-0 touch-none bg-primary-900/50 backdrop-blur-[2px] animate-in fade-in duration-200 lg:hidden"
         />
       )}
 
@@ -593,6 +614,7 @@ export default function Navbar() {
         {isMobileMenuOpen && (
           <div
             id={mobileMenuId}
+            ref={mobileMenuRef}
             className="border-t border-white/10 animate-in fade-in slide-in-from-top-2 duration-200 lg:hidden"
           >
             <div className="mx-auto max-h-[calc(100dvh-4.25rem)] max-w-7xl space-y-4 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">

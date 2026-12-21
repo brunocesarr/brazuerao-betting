@@ -8,6 +8,7 @@ import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   ChevronDown,
   ChevronUp,
@@ -26,10 +27,17 @@ interface SortableTableRowProps {
   onPickPosition: (pred: TeamPrediction) => void
   /** Positions gained (+) or lost (-) compared to the saved bet; null hides it. */
   delta?: number | null
+  /** Tap-to-swap mode: the row is a big tap target instead of a drag item. */
+  swapMode?: boolean
+  /** This team was tapped first and waits for its swap partner. */
+  isSwapSource?: boolean
+  /** Name of the team waiting to be swapped (for the screen-reader label). */
+  swapSourceName?: string | null
+  onSwapTap?: (pred: TeamPrediction) => void
 }
 
 const MOVE_BUTTON =
-  'hover:bg-primary-600 hover:border-primary-500 grid h-11 w-10 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-10 sm:w-10'
+  'hover:bg-primary-600 hover:border-primary-500 grid h-11 w-9 place-items-center rounded-lg border border-white/10 bg-white/5 text-gray-200 transition-all hover:text-white active:scale-95 disabled:pointer-events-none disabled:opacity-25 sm:h-10 sm:w-10'
 
 function SortableTableRow({
   pred,
@@ -39,6 +47,10 @@ function SortableTableRow({
   moveTeam,
   onPickPosition,
   delta = null,
+  swapMode = false,
+  isSwapSource = false,
+  swapSourceName = null,
+  onSwapTap,
 }: SortableTableRowProps) {
   const {
     attributes,
@@ -48,9 +60,10 @@ function SortableTableRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: pred.teamId, disabled })
+  } = useSortable({ id: pred.teamId, disabled: disabled || swapMode })
 
   const zone = getBetZone(pred.position, total)
+  const interactiveSwap = swapMode && !disabled
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -87,6 +100,27 @@ function SortableTableRow({
       </span>
     ) : null
 
+  const teamInfo = (
+    <>
+      <TeamCrest src={pred.shieldUrl} name={pred.teamName} size={30} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-white sm:text-base">
+          {pred.teamName}
+        </p>
+        <p className="hidden text-[11px] font-medium tracking-wider text-gray-400 uppercase sm:block">
+          {zone.label}
+        </p>
+        {deltaBadge('mt-0.5 sm:hidden')}
+      </div>
+    </>
+  )
+
+  const swapLabel = isSwapSource
+    ? `${pred.teamName} selecionado. Toque de novo para cancelar`
+    : swapSourceName
+      ? `Trocar ${swapSourceName} com ${pred.teamName}`
+      : `Selecionar ${pred.teamName} para trocar de lugar`
+
   return (
     <li
       ref={setNodeRef}
@@ -96,7 +130,8 @@ function SortableTableRow({
         zone.row,
         !disabled && 'hover:border-primary-400/40',
         isDragging &&
-          'ring-primary-400 scale-[1.01] bg-[#132324] shadow-2xl ring-2'
+          'ring-primary-400 scale-[1.01] bg-[#132324] shadow-2xl ring-2',
+        isSwapSource && 'bg-yellow-300/10 ring-2 ring-yellow-300'
       )}
     >
       {/* Zone accent */}
@@ -113,6 +148,16 @@ function SortableTableRow({
         >
           <Lock className="h-4 w-4" />
         </span>
+      ) : swapMode ? (
+        <span
+          aria-hidden
+          className={cn(
+            'grid h-11 w-8 shrink-0 place-items-center',
+            isSwapSource ? 'text-yellow-300' : 'text-gray-500'
+          )}
+        >
+          <ArrowLeftRight className="h-4 w-4" />
+        </span>
       ) : (
         <button
           type="button"
@@ -121,7 +166,8 @@ function SortableTableRow({
           {...listeners}
           aria-label={`Arrastar ${pred.teamName}, posição ${pred.position}`}
           title="Arraste para reordenar"
-          className="hover:text-primary-300 grid h-11 w-7 shrink-0 cursor-grab touch-none place-items-center rounded-lg text-gray-500 transition-colors hover:bg-white/5 active:cursor-grabbing sm:w-8"
+          // 40×44 hit area (was 28px wide): easier to grab with a thumb.
+          className="hover:text-primary-300 -ml-1 grid h-11 w-10 shrink-0 cursor-grab touch-none place-items-center rounded-lg text-gray-400 transition-colors hover:bg-white/5 active:cursor-grabbing active:bg-white/10"
         >
           <GripVertical className="h-5 w-5" />
         </button>
@@ -156,23 +202,26 @@ function SortableTableRow({
         </button>
       )}
 
-      {/* Team */}
-      <TeamCrest src={pred.shieldUrl} name={pred.teamName} size={30} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-white sm:text-base">
-          {pred.teamName}
-        </p>
-        <p className="hidden text-[11px] font-medium tracking-wider text-gray-500 uppercase sm:block">
-          {zone.label}
-        </p>
-        {deltaBadge('mt-0.5 sm:hidden')}
-      </div>
+      {/* Team (whole area is the tap target in swap mode) */}
+      {interactiveSwap ? (
+        <button
+          type="button"
+          onClick={() => onSwapTap?.(pred)}
+          aria-pressed={isSwapSource}
+          aria-label={swapLabel}
+          className="flex min-h-11 min-w-0 flex-1 items-center gap-1.5 rounded-lg text-left active:bg-white/5 sm:gap-3"
+        >
+          {teamInfo}
+        </button>
+      ) : (
+        teamInfo
+      )}
 
       {/* Movement vs saved bet (desktop) */}
       {deltaBadge('hidden sm:inline-flex')}
 
       {/* Move buttons (alternative to dragging) */}
-      {!disabled && (
+      {!disabled && !swapMode && (
         <div className="flex shrink-0 gap-1">
           <button
             type="button"

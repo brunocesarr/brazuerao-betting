@@ -8,9 +8,16 @@ import { type TeamPositionAPIResponse } from '@/types/api'
 import { ArrowRight } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 const ZONE_SIZE = 4
+
+const sortByPosition = (
+  data: ActiveSeasonStandings
+): ActiveSeasonStandings => ({
+  ...data,
+  table: [...data.table].sort((a, b) => a.position - b.position),
+})
 
 function TeamShield({ team }: { team: TeamPositionAPIResponse }) {
   const [broken, setBroken] = useState(false)
@@ -75,6 +82,11 @@ function StandingsSkeleton() {
 interface LiveStandingsProps {
   /** Active season year (to label a previous season's final table). */
   activeYear: number
+  /**
+   * Table rendered on the server. When given (even empty) it is used as is
+   * and no request is made; null/undefined makes the component fetch it.
+   */
+  initialStandings?: ActiveSeasonStandings | null
   ctaHref: string
   ctaLabel: string
 }
@@ -86,22 +98,24 @@ interface LiveStandingsProps {
  */
 export default function LiveStandings({
   activeYear,
+  initialStandings = null,
   ctaHref,
   ctaLabel,
 }: LiveStandingsProps) {
-  const [standings, setStandings] = useState<ActiveSeasonStandings | null>(null)
+  const [standings, setStandings] = useState<ActiveSeasonStandings | null>(
+    () => (initialStandings ? sortByPosition(initialStandings) : null)
+  )
   const [failed, setFailed] = useState(false)
+  /** The server already sent the table: no client request. */
+  const hasServerData = useRef(initialStandings !== null)
 
   useEffect(() => {
+    if (hasServerData.current) return
     let active = true
 
     getActiveSeasonStandings()
       .then((data) => {
-        if (!active) return
-        setStandings({
-          ...data,
-          table: [...data.table].sort((a, b) => a.position - b.position),
-        })
+        if (active) setStandings(sortByPosition(data))
       })
       .catch((error) => {
         console.error('[home] Failed to load standings:', error)

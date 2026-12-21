@@ -5,7 +5,7 @@ import {
   generateGroupPredictionsPDF,
   generatePredictionsComparisonPDF,
   generateSimpleLeaderboardPDF,
-} from '@/lib/pdf-generator'
+} from '@/lib/pdf-generator.lazy'
 import { type LeaderboardEntry, type RuleBet } from '@/types/domain'
 import { Download, FileText, List, Loader2, Trophy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -63,11 +63,11 @@ export default function ExportGroupPDFDropdown({
       const data = { groupName, deadline, leaderboard, getRuleByRuleId }
 
       if (type === 'simple') {
-        generateSimpleLeaderboardPDF(data)
+        await generateSimpleLeaderboardPDF(data)
       } else if (type === 'predictions') {
-        generatePredictionsComparisonPDF(data)
+        await generatePredictionsComparisonPDF(data)
       } else {
-        generateGroupPredictionsPDF(data)
+        await generateGroupPredictionsPDF(data)
       }
 
       showToast({

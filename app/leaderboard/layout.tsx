@@ -1,3 +1,4 @@
+import LeaderboardAutoRefresh from '@/components/leaderboard/LeaderboardAutoRefresh'
 import { LeaderboardProvider } from '@/lib/contexts/LeaderboardContext'
 
 export default function RootLayout({
@@ -5,5 +6,10 @@ export default function RootLayout({
 }: {
   children: React.ReactNode
 }) {
-  return <LeaderboardProvider>{children}</LeaderboardProvider>
+  return (
+    <LeaderboardProvider>
+      <LeaderboardAutoRefresh />
+      {children}
+    </LeaderboardProvider>
+  )
 }
