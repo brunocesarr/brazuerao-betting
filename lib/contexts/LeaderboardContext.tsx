@@ -50,6 +50,10 @@ interface LeaderboardContextType {
   /** Group and season the current `leaderboard` belongs to (null while loading). */
   leaderboardOf: LeaderboardOf | null
   username?: string | null
+  /**
+   * True while loading, including the gap between "groups arrived" and
+   * "ranking arrived" (no empty-state flash in between).
+   */
   loading: boolean
   /** The last load failed (network/server): the page offers a retry. */
   loadError: boolean
@@ -87,7 +91,9 @@ export function LeaderboardProvider({
   const [pickedSeason, setPickedSeason] = useState<number | null>(null)
   const [groupsSeason, setGroupsSeason] = useState<number | null>(null)
   const [leaderboardOf, setLeaderboardOf] = useState<LeaderboardOf | null>(null)
-  const [loading, setLoading] = useState(false)
+  // Starts loading: the prerendered HTML must show the loader, not the
+  // "no groups" empty state.
+  const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
 
   const selectedSeason = pickedSeason ?? activeYear
@@ -100,6 +106,12 @@ export function LeaderboardProvider({
       ? loadedSeasonRules
       : []
 
+  // A group is selected but its ranking has not arrived yet.
+  const leaderboardPending =
+    !!selectedGroup &&
+    (leaderboardOf?.groupId !== selectedGroup ||
+      leaderboardOf?.season !== selectedSeason)
+
   // Ignores responses from a season/group the user already navigated away from.
   const requestId = useRef(0)
   // Group to select once the season's groups arrive (season switch or deep link).
@@ -111,9 +123,11 @@ export function LeaderboardProvider({
       .catch((error) => console.error('Failed to fetch seasons:', error))
   }, [])
 
+  // The API reads the session from the cookie, so the groups do not wait
+  // for the client session status (one round trip less on every visit).
   useEffect(() => {
     loadInitialData()
-  }, [status, seasonLoading, selectedSeason])
+  }, [seasonLoading, selectedSeason])
 
   useEffect(() => {
     if (selectedGroup) {
@@ -122,29 +136,35 @@ export function LeaderboardProvider({
   }, [selectedGroup, selectedSeason])
 
   const loadInitialData = async () => {
-    if (status === 'loading' || seasonLoading) return
+    if (seasonLoading) return
 
     const currentRequest = ++requestId.current
     const season = selectedSeason
     try {
       setLoading(true)
 
-      const [userGroups, rulesData] = await Promise.all([
+      const [groupsData, rulesData] = await Promise.all([
         getLeaderboardGroups(season),
         getAllBetRules(),
       ])
       if (currentRequest !== requestId.current) return
 
+      // The HTTP client does not throw on 4xx/5xx: validate the shape.
+      if (!Array.isArray(groupsData)) {
+        throw new Error('Resposta inválida ao carregar os grupos')
+      }
+      const userGroups = groupsData
+
       setLoadError(false)
       setGroups(userGroups)
-      setRules(rulesData)
+      setRules(Array.isArray(rulesData) ? rulesData : [])
       setGroupsSeason(season)
-      const keep = userGroups?.find(
+      const keep = userGroups.find(
         (group) => group.groupId === preferredGroup.current
       )
       preferredGroup.current = null
-      setSelectedGroup(keep?.groupId ?? userGroups?.[0]?.groupId ?? '')
-      if (!userGroups || userGroups.length === 0) {
+      setSelectedGroup(keep?.groupId ?? userGroups[0]?.groupId ?? '')
+      if (userGroups.length === 0) {
         setLeaderboard([])
         setMyUserScore([])
       }
@@ -161,8 +181,6 @@ export function LeaderboardProvider({
   }
 
   const fetchLeaderboard = async () => {
-    if (status === 'loading') return
-
     const currentRequest = ++requestId.current
     const groupId = selectedGroup
     const season = selectedSeason
@@ -170,12 +188,13 @@ export function LeaderboardProvider({
       setLoading(true)
 
       // Independent requests: one failing must not keep the others from
-      // loading.
+      // loading. The score is read from the session cookie: only skipped
+      // when the user is known to be signed out.
       const [scoreResult, leaderboardResult, rulesResult] =
         await Promise.allSettled([
-          status === 'authenticated'
-            ? getIndividualUserScore(season)
-            : Promise.resolve([]),
+          status === 'unauthenticated'
+            ? Promise.resolve([])
+            : getIndividualUserScore(season),
           getScoreForLeaderboardGroup(groupId, season),
           getLeaderboardGroupRules(groupId, season),
         ])
@@ -184,29 +203,44 @@ export function LeaderboardProvider({
       if (scoreResult.status === 'rejected') {
         console.error('Failed to fetch user score:', scoreResult.reason)
       }
-      if (leaderboardResult.status === 'rejected') {
-        console.error('Failed to fetch leaderboard:', leaderboardResult.reason)
-      }
-      setLoadError(leaderboardResult.status === 'rejected')
       if (rulesResult.status === 'rejected') {
         console.error('Failed to fetch season rules:', rulesResult.reason)
       }
 
-      const myScore: ScoreEntry[] =
-        scoreResult.status === 'fulfilled'
-          ? (scoreResult.value?.find((score) => score.groupId === groupId)
-              ?.score ?? [])
+      // The HTTP client does not throw on 4xx/5xx: an error body is not a list.
+      const entries =
+        leaderboardResult.status === 'fulfilled' &&
+        Array.isArray(leaderboardResult.value)
+          ? leaderboardResult.value
+          : null
+      if (leaderboardResult.status === 'rejected') {
+        console.error('Failed to fetch leaderboard:', leaderboardResult.reason)
+      } else if (!entries) {
+        console.error('Invalid leaderboard response:', leaderboardResult.value)
+      }
+      setLoadError(entries === null)
+
+      const scores =
+        scoreResult.status === 'fulfilled' && Array.isArray(scoreResult.value)
+          ? scoreResult.value
           : []
+      const myScore: ScoreEntry[] =
+        scores.find((score) => score.groupId === groupId)?.score ?? []
+
       setMyUserScore(myScore)
-      setLeaderboard(
-        leaderboardResult.status === 'fulfilled' ? leaderboardResult.value : []
-      )
+      setLeaderboard(entries ?? [])
       setLoadedSeasonRules(
-        rulesResult.status === 'fulfilled' ? rulesResult.value : []
+        rulesResult.status === 'fulfilled' && Array.isArray(rulesResult.value)
+          ? rulesResult.value
+          : []
       )
       setLeaderboardOf({ groupId, season })
     } catch (error) {
       console.error('Failed to fetch leaderboard:', error)
+      if (currentRequest === requestId.current) {
+        setLoadError(true)
+        setLeaderboardOf({ groupId, season })
+      }
     } finally {
       if (currentRequest === requestId.current) setLoading(false)
     }
@@ -273,7 +307,7 @@ export function LeaderboardProvider({
         isPastSeason,
         groupsSeason,
         leaderboardOf,
-        loading,
+        loading: loading || leaderboardPending,
         loadError,
         retry,
         getRuleByRuleId,

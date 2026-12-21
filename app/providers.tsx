@@ -7,6 +7,7 @@ import ServiceWorkerRegister from '@/components/shared/ServiceWorkerRegister'
 import { ConfirmDialogProvider } from '@/lib/contexts/DialogContext'
 import { SeasonProvider } from '@/lib/contexts/SeasonContext'
 import { ToastProvider } from '@/lib/contexts/ToastContext'
+import { type ActiveSeasonAPIResponse } from '@/types/api'
 import { Analytics } from '@vercel/analytics/next'
 import { SessionProvider } from 'next-auth/react'
 
@@ -17,14 +18,23 @@ import { SessionProvider } from 'next-auth/react'
  * The flex column keeps the footer at the bottom on short pages; the
  * content wrapper is the target of the navbar's "skip to content" link.
  * On phones the MobileTabBar adds its own spacer after the footer.
+ *
+ * `initialSeason` is read on the server by the root layout: no client
+ * round trip before pages can start loading their data.
  */
-export function Providers({ children }: { children: React.ReactNode }) {
+export function Providers({
+  children,
+  initialSeason = null,
+}: {
+  children: React.ReactNode
+  initialSeason?: ActiveSeasonAPIResponse | null
+}) {
   return (
     <>
       <ConfirmDialogProvider>
         <ToastProvider>
           <SessionProvider refetchOnWindowFocus={false}>
-            <SeasonProvider>
+            <SeasonProvider initialSeason={initialSeason}>
               <div className="flex min-h-dvh flex-col">
                 <Navbar />
                 <div
