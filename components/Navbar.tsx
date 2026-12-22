@@ -2,6 +2,7 @@
 
 import { useSeason } from '@/lib/contexts/SeasonContext'
 import { useNow } from '@/lib/hooks/useNow'
+import { disablePushOnSignOut } from '@/lib/push-client'
 import {
   formatDeadline,
   formatRemaining,
@@ -384,7 +385,11 @@ export default function Navbar() {
 
   const handleLogout = () => {
     closeMenus()
-    void signOut({ callbackUrl: '/login' })
+    // Stop this device's notifications first (needs the session), so the
+    // next person here does not get the previous user's.
+    void disablePushOnSignOut().finally(() =>
+      signOut({ callbackUrl: '/login' })
+    )
   }
 
   // ==========================================================================

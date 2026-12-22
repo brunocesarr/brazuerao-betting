@@ -43,6 +43,8 @@ model User {
   userBetGroups UserBetGroup[]
   passwordResetTokens PasswordResetToken[]
   createdGroups BetGroup[]     @relation("GroupCreator")
+  pushSubscriptions PushSubscription[]
+  notificationStates NotificationState[]
 }
 
 model PasswordResetToken {
@@ -311,4 +313,37 @@ model StandingsSnapshot {
   data      Json
   fetchedAt DateTime
   updatedAt DateTime @updatedAt @default(now())
+}
+
+/// A browser/device that accepted push notifications (Web Push).
+/// The endpoint identifies the device: subscribing again from the same
+/// browser with another account moves it to that account.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// What the daily notification job last saw for a user and topic, so each
+/// change is notified once. Keys: `rank:<groupId>:<year>` ({ position }),
+/// `deadline:<groupId>:<year>` ({ deadlineAt }),
+/// `kamikaze:<groupId>:<year>` ({ onTarget }).
+model NotificationState {
+  userId    String
+  key       String
+  value     Json
+  updatedAt DateTime @updatedAt @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
 }

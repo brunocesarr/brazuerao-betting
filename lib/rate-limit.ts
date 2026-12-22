@@ -89,6 +89,18 @@ export const RATE_LIMITS = {
     windowSeconds: 60 * 60,
     onDatabaseError: 'memory',
   },
+  /** Push subscribe/unsubscribe calls of one user. */
+  pushSubscribePerUser: {
+    limit: 30,
+    windowSeconds: 60 * 60,
+    onDatabaseError: 'memory',
+  },
+  /** Test notifications one user may send to their own devices. */
+  pushTestPerUser: {
+    limit: 5,
+    windowSeconds: 60 * 60,
+    onDatabaseError: 'memory',
+  },
 } satisfies Record<string, RateLimitRule>
 
 type HeaderBag =

@@ -92,7 +92,22 @@ export default function LeaderboardPage() {
     onChangeSelectedSeason,
     getRuleByRuleId,
     fetchLeaderboard,
+    focusGroup,
   } = useLeaderboard()
+
+  // Deep link (e.g. a push notification): /leaderboard?groupId=... opens
+  // that group once. Read from the URL directly, so the page needs no
+  // Suspense boundary for useSearchParams; the query is then dropped.
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const linkedGroup = url.searchParams.get('groupId')
+    if (!linkedGroup) return
+    focusGroup(linkedGroup)
+    url.searchParams.delete('groupId')
+    window.history.replaceState(null, '', url.pathname + url.search)
+    // Mount only: focusGroup changes on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const { year: activeYear } = useSeason()
   const { deadline, isExpired: groupExpired } = useBetDeadline(

@@ -20,6 +20,7 @@ tabela real e congelado quando a temporada termina.
 - Comparar duas apostas lado a lado (posições iguais, distância média, maiores diferenças), só depois que as apostas fecham
 - Resumo da temporada em imagem (`/api/groups/<id>/recap`) com pódio, melhor e pior palpite
 - Login por e-mail e senha, rate limit gravado no Postgres e redefinição de senha por e-mail
+- Notificações push (opcional, ativadas no perfil): prazo fechando em menos de 24h, subida no ranking e Kamikaze fora da posição escolhida
 
 ## Stack
 
@@ -139,6 +140,28 @@ se recusa a congelar enquanto houver.
 Google Chat ou Mattermost). Alertas repetitivos (ex.: raspagem quebrada) têm limite de
 **1 por hora por chave em todas as instâncias**, com o contador na tabela `RateLimit`
 (`lib/alert-throttle.ts`). Se o banco cair, o limite volta a ser por instância.
+
+## Notificações push
+
+Web Push com a biblioteca `web-push` e o service worker (`public/sw.js`). Para ligar,
+gere as chaves com `npx web-push generate-vapid-keys` e configure:
+
+- `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY`: o par gerado (a pública é entregue ao
+  navegador em `GET /api/user/push`, em tempo de execução).
+- `VAPID_SUBJECT`: contato para os serviços de push, `mailto:...` ou uma URL https.
+
+Sem as três, as notificações ficam desligadas e o perfil avisa. Cada usuário ativa
+por aparelho no perfil; sair da conta desativa o aparelho. O envio roda no cron diário
+(`lib/notifications.ts`), depois do ciclo da temporada:
+
+- **Prazo**: o prazo do grupo fecha nas próximas 24h (uma vez por prazo).
+- **Ranking**: o participante subiu desde a execução anterior (só depois do prazo).
+- **Kamikaze**: o time escolhido saiu da posição apostada.
+
+O estado visto em cada execução fica em `NotificationState`, então cada mudança é
+avisada uma vez e a primeira execução só registra o ponto de partida. Endpoints de
+inscrição só são aceitos dos serviços de push dos navegadores (evita SSRF). No iPhone,
+o push só funciona com o app adicionado à Tela de Início (iOS 16.4+).
 
 ## Deploy (Vercel)
 

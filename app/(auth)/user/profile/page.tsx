@@ -6,6 +6,7 @@ import { ProfileForm } from '@/components/user/profile/ProfileForm'
 import ProfileGroups from '@/components/user/profile/ProfileGroups'
 import { ProfileHeader } from '@/components/user/profile/ProfileHeader'
 import { ProfileSkeleton } from '@/components/user/profile/ProfileSkeleton'
+import PushNotificationsCard from '@/components/user/profile/PushNotificationsCard'
 import { DefaultValues } from '@/constants/constants'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
@@ -117,6 +118,8 @@ export default function ProfilePage() {
               seasonYear={seasonYear}
               seasonStatus={season?.status}
             />
+
+            <PushNotificationsCard />
 
             <nav
               aria-label="Atalhos"
