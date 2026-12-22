@@ -22,10 +22,42 @@ const tableKey = (table: TeamPositionAPIResponse[]) =>
     .join(';')
 
 /**
- * True when `table` is the previous season's frozen final table. The live
- * source keeps showing last year's finished table for months after a
- * rollover, until the new league starts; it must not be read as the new
- * season's table.
+ * Team names two tables may differ by and still be the same season's
+ * table. Every season relegates 4 clubs and promotes 4, so a table of the
+ * next season differs by at least 4; up to 2 covers a renamed club or a
+ * spelling difference in a table typed by hand at the close.
+ */
+const MAX_DIFFERENT_TEAMS_SAME_SEASON = 2
+
+/**
+ * Whether two tables are the same league season, judged by their teams:
+ * identical, or with at most MAX_DIFFERENT_TEAMS_SAME_SEASON names apart.
+ * Positions and games played are ignored on purpose: a table frozen by
+ * hand, a game played after the close or a points deduction changes them
+ * without making it another season.
+ */
+export function isSameSeasonTable(
+  a: TeamPositionAPIResponse[],
+  b: TeamPositionAPIResponse[]
+): boolean {
+  if (a.length === 0 || a.length !== b.length) return false
+  if (tableKey(a) === tableKey(b)) return true
+
+  const namesOfB = new Set(b.map((team) => normalizeTeamName(team.name)))
+  const shared = new Set(
+    a
+      .map((team) => normalizeTeamName(team.name))
+      .filter((name) => namesOfB.has(name))
+  ).size
+  return a.length - shared <= MAX_DIFFERENT_TEAMS_SAME_SEASON
+}
+
+/**
+ * True when `table` is the previous season's final table. The live source
+ * keeps showing last year's finished table for months after a rollover,
+ * until the new league starts; it must not be read as the new season's
+ * table. An exact match is not required (see isSameSeasonTable): any small
+ * difference used to make last year's table count as this year's.
  */
 export async function isPreviousSeasonTable(
   table: TeamPositionAPIResponse[],
@@ -33,8 +65,8 @@ export async function isPreviousSeasonTable(
 ): Promise<boolean> {
   const previous = await getSeasonByYear(year - 1)
   const frozen = previous?.finalStandings as TeamPositionAPIResponse[] | null
-  if (!Array.isArray(frozen) || frozen.length !== table.length) return false
-  return tableKey(frozen) === tableKey(table)
+  if (!Array.isArray(frozen)) return false
+  return isSameSeasonTable(frozen, table)
 }
 
 /**

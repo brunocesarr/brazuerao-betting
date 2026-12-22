@@ -8,6 +8,7 @@ interface RankedEntry {
   userId: string
   predictions: string[]
   score: { ruleId: string; score: number; teams: string[] }[]
+  special?: { final: boolean; lines: unknown[] }
 }
 
 /**
@@ -34,7 +35,8 @@ export async function areBetsRevealed(
 export function redactEntries<T extends RankedEntry>(
   entries: T[],
   viewerId: string | null | undefined,
-  revealed: boolean
+  revealed: boolean,
+  { viewerIsMember = true }: { viewerIsMember?: boolean } = {}
 ): T[] {
   if (revealed) return entries
 
@@ -45,6 +47,12 @@ export function redactEntries<T extends RankedEntry>(
           ...entry,
           predictions: [],
           score: entry.score.map((item) => ({ ...item, teams: [] })),
+          // Extra picks (team + position) are open to approved members
+          // (they may contest them) but, like the bets, not to outsiders
+          // viewing a public group before the lock.
+          ...(entry.special && !viewerIsMember
+            ? { special: { ...entry.special, lines: [] } }
+            : {}),
         }
   )
 }

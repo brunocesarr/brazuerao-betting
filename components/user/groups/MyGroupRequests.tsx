@@ -274,7 +274,7 @@ export default function MyGroupRequestTable({
   const handleCloseBets = async () => {
     const confirmed = await confirm({
       title: 'Encerrar Apostas',
-      message: `Encerrar agora as apostas da temporada ${seasonYear} no grupo ${userBetGroup.name}? Ninguém mais poderá criar ou alterar apostas. Para reabrir, edite o prazo do grupo.`,
+      message: `Encerrar agora as apostas da temporada ${seasonYear} no grupo ${userBetGroup.name}? Ninguém mais poderá criar ou alterar apostas, e as apostas de todos ficam visíveis. Não é possível reabrir depois.`,
       confirmText: 'Encerrar',
       cancelText: 'Cancelar',
       variant: 'danger',

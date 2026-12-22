@@ -1,14 +1,10 @@
 'use client'
 
 import { LoadingState } from '@/components/shared/LoadingState'
-import { DefaultValues } from '@/constants/constants'
 import { useToast } from '@/lib/contexts/ToastContext'
+import { isAuthenticationError, isNotFoundError } from '@/lib/errors'
 import { useSessionRefresh } from '@/lib/hooks/useSessionRefresh'
-import {
-  getBetByUserId,
-  saveUserBet,
-  updateGroupIdForUserBet,
-} from '@/services/brazuerao.service'
+import { getBetByUserId, saveUserBet } from '@/services/brazuerao.service'
 import {
   closeGroupBets as closeGroupBetsRequest,
   createNewBetGroup,
@@ -215,7 +211,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       handleError(err, ERROR_MESSAGES.FETCH_USER)
       setUser(null)
-      await signOut({ callbackUrl: '/login' })
+      // Only an invalid session (401) or a deleted account (404) logs out.
+      // A timeout or a dropped connection must not: on a bad network the
+      // user would be signed out for nothing.
+      if (isAuthenticationError(err) || isNotFoundError(err)) {
+        await signOut({ callbackUrl: '/login' }).catch((signOutError) =>
+          console.error('Sign out failed:', signOutError)
+        )
+      }
     } finally {
       setIsLoading(false)
     }
@@ -564,10 +567,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const updatedInfo = await updateUserBetGroup(userId, groupId, statusId)
 
-        // If request approved, assign default bet to group
-        if (statusId === DefaultValues.approvedRequestStatus?.id) {
-          await assignDefaultBetToGroup(groupId)
-        }
+        // On approval the server moves the APPROVED member's default bet
+        // into the group (it used to move the admin's own bet from here).
 
         showToast({
           type: 'success',
@@ -652,26 +653,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // ============================================================================
   // HELPER FUNCTIONS
   // ============================================================================
-
-  /**
-   * Assign default bet (without group) to a specific group
-   */
-  const assignDefaultBetToGroup = async (groupId: string): Promise<void> => {
-    const defaultBet = userBets.find((bet) => !bet.groupId)
-
-    if (!defaultBet) return
-
-    try {
-      const updatedBet = await updateGroupIdForUserBet(groupId)
-
-      setUserBets((prev) =>
-        prev.map((bet) => (bet.id === defaultBet.id ? updatedBet : bet))
-      )
-    } catch (err) {
-      // Non-critical error, log but don't show to user
-      console.error('Failed to assign default bet to group:', err)
-    }
-  }
 
   /**
    * Centralized error handling

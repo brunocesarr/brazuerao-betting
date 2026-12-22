@@ -19,7 +19,15 @@ const USER_AGENT =
  */
 const LOCAL_CACHE_TTL_MS = 60 * 1000
 const SHARED_CACHE_REVALIDATE_SECONDS = 5 * 60
-const SHARED_CACHE_KEY = ['globo-esporte', 'brasileirao-serie-a', 'v1']
+// v2: entries carry the time of the scrape (see SharedEntry).
+const SHARED_CACHE_KEY = ['globo-esporte', 'brasileirao-serie-a', 'v2']
+/**
+ * A shared entry older than this means its background revalidation keeps
+ * failing (Next.js serves the stale value and only logs the error). Past
+ * it the source is scraped directly, so the failure surfaces (alert) and
+ * the bounded fallbacks below apply, instead of an old table forever.
+ */
+const SHARED_CACHE_MAX_STALE_MS = 30 * 60 * 1000
 export const GLOBO_STANDINGS_CACHE_TAG = 'globo-standings'
 
 /** Older persisted tables are not served: better an error than a lie. */
@@ -48,10 +56,14 @@ const client = axios.create({
   },
 })
 
-let cache: { data: TeamPositionAPIResponse[]; fetchedAt: number } | null = null
-let inFlight: Promise<TeamPositionAPIResponse[]> | null = null
+/** A table and when it was actually scraped from the source. */
+type ScrapedTable = { data: TeamPositionAPIResponse[]; scrapedAt: number }
 
-type Scraper = () => Promise<TeamPositionAPIResponse[]>
+/** `fetchedAt`: when this instance stored it (local TTL). */
+let cache: (ScrapedTable & { fetchedAt: number }) | null = null
+let inFlight: Promise<ScrapedTable> | null = null
+
+type Scraper = () => Promise<ScrapedTable>
 let sharedScraper: Promise<Scraper | null> | null = null
 
 type SnapshotStore = typeof import('@/lib/standings-snapshot')
@@ -119,7 +131,7 @@ function resolveTiedPositions(
 }
 
 /** Throws when the scraped table is not a plausible league table. */
-function validateTable(table: TeamPositionAPIResponse[]) {
+export function validateTable(table: TeamPositionAPIResponse[]) {
   const problems: string[] = []
   const n = table.length
 
@@ -278,7 +290,7 @@ function getSharedScraper(): Promise<Scraper | null> {
     sharedScraper = import('next/cache')
       .then(
         ({ unstable_cache }) =>
-          unstable_cache(scrapeStandings, SHARED_CACHE_KEY, {
+          unstable_cache(scrapeWithTime, SHARED_CACHE_KEY, {
             revalidate: SHARED_CACHE_REVALIDATE_SECONDS,
             tags: [GLOBO_STANDINGS_CACHE_TAG],
           }) as Scraper
@@ -294,9 +306,26 @@ function getSharedScraper(): Promise<Scraper | null> {
   return sharedScraper
 }
 
-async function readThroughSharedCache(): Promise<TeamPositionAPIResponse[]> {
+async function scrapeWithTime(): Promise<ScrapedTable> {
+  return { data: await scrapeStandings(), scrapedAt: Date.now() }
+}
+
+async function readThroughSharedCache(): Promise<ScrapedTable> {
   const shared = await getSharedScraper()
-  return shared ? shared() : scrapeStandings()
+  if (!shared) return scrapeWithTime()
+
+  const entry = await shared()
+  if (
+    !entry ||
+    !Array.isArray(entry.data) ||
+    Date.now() - entry.scrapedAt > SHARED_CACHE_MAX_STALE_MS
+  ) {
+    console.warn(
+      '[globo-esporte] shared cache entry too old, scraping directly'
+    )
+    return scrapeWithTime()
+  }
+  return entry
 }
 
 /**
@@ -316,12 +345,12 @@ export async function fetchGloboStandings({
   if (!fresh && cache && Date.now() - cache.fetchedAt < LOCAL_CACHE_TTL_MS) {
     return copy(cache.data)
   }
-  if (!fresh && inFlight) return copy(await inFlight)
+  if (!fresh && inFlight) return copy((await inFlight).data)
 
-  const request = (fresh ? scrapeStandings() : readThroughSharedCache())
-    .then((data) => {
-      cache = { data, fetchedAt: Date.now() }
-      return data
+  const request = (fresh ? scrapeWithTime() : readThroughSharedCache())
+    .then((table) => {
+      cache = { ...table, fetchedAt: Date.now() }
+      return table
     })
     .finally(() => {
       if (inFlight === request) inFlight = null
@@ -330,7 +359,7 @@ export async function fetchGloboStandings({
   if (!fresh) inFlight = request
 
   try {
-    return copy(await request)
+    return copy((await request).data)
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     await sendOpsAlert(
@@ -339,7 +368,12 @@ export async function fetchGloboStandings({
     )
 
     // Stale data beats an error page for live views; never for a close.
-    if (!fresh && cache) {
+    // Bounded like the persisted snapshot: better an error than a lie.
+    if (
+      !fresh &&
+      cache &&
+      Date.now() - cache.scrapedAt <= SNAPSHOT_MAX_AGE_MS
+    ) {
       console.warn('[globo-esporte] scrape failed, serving stale table', error)
       return copy(cache.data)
     }
@@ -352,7 +386,11 @@ export async function fetchGloboStandings({
           snapshot.fetchedAt.toISOString()
         )
         // Retry the source after the local TTL instead of hitting the DB per request.
-        cache = { data: snapshot.data, fetchedAt: Date.now() }
+        cache = {
+          data: snapshot.data,
+          scrapedAt: snapshot.fetchedAt.getTime(),
+          fetchedAt: Date.now(),
+        }
         return copy(snapshot.data)
       }
     }

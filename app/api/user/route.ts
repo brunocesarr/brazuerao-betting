@@ -1,10 +1,16 @@
-// src/app/api/user/profile/route.ts
-
 import { updateProfileSchema } from '@/helpers/schemas'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { getServerSession } from 'next-auth'
 import { NextResponse } from 'next/server'
+
+const PUBLIC_USER_FIELDS = {
+  id: true,
+  name: true,
+  email: true,
+  photoUrl: true,
+  createdAt: true,
+} as const
 
 /**
  * GET /api/user
@@ -21,8 +27,11 @@ export async function GET() {
       )
     }
 
+    // Explicit select: the password hash (and other internal columns) must
+    // never leave the server.
     const user = await prisma.user.findUnique({
       where: { id: session.user.id },
+      select: PUBLIC_USER_FIELDS,
     })
 
     if (!user) {
@@ -80,12 +89,7 @@ export async function PATCH(request: Request) {
       data: {
         name,
       },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        createdAt: true,
-      },
+      select: PUBLIC_USER_FIELDS,
     })
 
     return NextResponse.json({

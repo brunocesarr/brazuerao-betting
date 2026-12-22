@@ -15,6 +15,19 @@ const transporter = nodemailer.createTransport({
   },
 })
 
+/**
+ * Escapes text placed in the email HTML. The name is chosen by whoever
+ * registered the account, and accounts are not email-verified, so without
+ * this anyone could inject links or markup into an email sent from us.
+ */
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
 // ============================================================================
 // EMAIL FUNCTIONS
 // ============================================================================
@@ -25,7 +38,10 @@ export async function sendPasswordResetEmail(
   token: string
 ) {
   try {
-    const resetLink = `${process.env.NEXTAUTH_URL}/reset-password?token=${token}`
+    const resetLink = escapeHtml(
+      `${process.env.NEXTAUTH_URL}/reset-password?token=${encodeURIComponent(token)}`
+    )
+    const safeName = escapeHtml(name)
 
     const textContent = `
 <html lang="pt-BR"><head>
@@ -59,7 +75,7 @@ export async function sendPasswordResetEmail(
               
               <!-- Greeting -->
               <p style="margin: 0 0 20px; color: #333333; font-size: 18px; font-weight: 600;">
-                Olá, ${name}!
+                Olá, ${safeName}!
               </p>
               
               <!-- Message -->

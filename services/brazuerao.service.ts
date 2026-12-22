@@ -1,6 +1,6 @@
 import { DefaultValues, RequestStatusEnum } from '@/constants/constants'
 import { LocalStorageKeysCache } from '@/constants/local-storage.constants'
-import { withAPIErrorHandling } from '@/lib/errors'
+import { isNotFoundError, withAPIErrorHandling } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
 import {
@@ -74,11 +74,16 @@ async function getActiveSeason(): Promise<ActiveSeasonAPIResponse> {
  * Fetches every season the site has run (for season selectors)
  */
 async function getSeasons(): Promise<SeasonSummaryAPIResponse[]> {
-  return withAPIErrorHandling(async () => {
-    const { data } = await appBrazuerao.get('/seasons/list')
-    // An older API without this endpoint answers with something else.
-    return (data?.seasons ?? []) as SeasonSummaryAPIResponse[]
-  }, `${API_SOURCE}/seasons/list`)
+  try {
+    return await withAPIErrorHandling(async () => {
+      const { data } = await appBrazuerao.get('/seasons/list')
+      return (data?.seasons ?? []) as SeasonSummaryAPIResponse[]
+    }, `${API_SOURCE}/seasons/list`)
+  } catch (error) {
+    // An older API without this endpoint: no season list.
+    if (isNotFoundError(error)) return []
+    throw error
+  }
 }
 
 /**
@@ -333,7 +338,7 @@ async function getGroupFinalStandings(
       { params: { season } }
     )
 
-    // The client does not throw on 4xx/5xx: validate the body shape.
+    // Defensive: validate the body shape.
     if (!data || !Array.isArray(data.table)) {
       throw new Error(data?.error ?? 'Falha ao carregar a classificação final.')
     }
@@ -353,7 +358,7 @@ async function getLeaderboardGroupRules(
       params: { season },
     })
 
-    // The client does not throw on 4xx/5xx: validate the body shape.
+    // Defensive: validate the body shape.
     if (!data || !Array.isArray(data.rules)) {
       throw new Error(data?.error ?? 'Falha ao carregar as regras do grupo.')
     }

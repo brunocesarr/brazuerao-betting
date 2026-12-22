@@ -8,6 +8,8 @@ import crypto from 'crypto'
 
 const TOKEN_EXPIRY_HOURS = 1 // 1 hour
 const TOKEN_LENGTH = 32
+/** Same cost as registration and login (lib/auth.ts). */
+const BCRYPT_COST = 12
 
 // ============================================================================
 // TOKEN GENERATION
@@ -38,8 +40,11 @@ type VerifyResetTokenResult =
 export async function createPasswordResetToken(email: string) {
   try {
     // Find user
-    const user = await prisma.user.findUnique({
-      where: { email: email.toLowerCase() },
+    // Case-insensitive, like the login: accounts created before emails were
+    // lowercased must be able to reset their password too.
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: email.trim(), mode: 'insensitive' } },
+      select: { id: true, email: true, name: true },
     })
 
     if (!user) {
@@ -158,7 +163,7 @@ export async function resetPassword(token: string, newPassword: string) {
       }
     }
 
-    const hashedPassword = await bcrypt.hash(newPassword, 10)
+    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_COST)
     const tokenHash = hashToken(token)
 
     const changed = await prisma.$transaction(async (tx) => {

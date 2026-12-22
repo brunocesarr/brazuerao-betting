@@ -1,4 +1,5 @@
 import { rejectUnlessAdmin } from '@/lib/admin-auth'
+import { validateTable } from '@/lib/globo-esporte'
 import { closeSeason } from '@/lib/season-lifecycle'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -45,6 +46,19 @@ export async function POST(
       { error: 'Invalid body', details: body.error.issues },
       { status: 400 }
     )
+  }
+
+  // A hand-typed table freezes every group's ranking: same sanity checks
+  // as a scraped one (size, unique positions and names, games played).
+  if (body.data.standings) {
+    try {
+      validateTable(body.data.standings)
+    } catch (error) {
+      return NextResponse.json(
+        { error: `Invalid standings: ${(error as Error).message}` },
+        { status: 400 }
+      )
+    }
   }
 
   try {

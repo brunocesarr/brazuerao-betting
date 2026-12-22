@@ -1,4 +1,5 @@
 import { authOptions } from '@/lib/auth'
+import { updateGroupBodySchema } from '@/lib/group-input'
 import { GroupForbiddenError, isGroupOwner } from '@/lib/group-roles'
 import { parseSpecialSettings } from '@/lib/special-settings'
 import {
@@ -8,7 +9,10 @@ import {
   unfollowBetGroup,
 } from '@/repositories/brazuerao.repository'
 import { SpecialRulesLockedError } from '@/repositories/group-season.repository'
-import { updateBetGroup } from '@/repositories/user-bet-group.repository'
+import {
+  GroupDeadlineLockedError,
+  updateBetGroup,
+} from '@/repositories/user-bet-group.repository'
 import { getServerSession } from 'next-auth'
 import { type NextRequest, NextResponse } from 'next/server'
 
@@ -109,9 +113,16 @@ export async function PATCH(
     }
 
     const { groupId } = await params
-    const payload = await request.json()
+    const payload = await request.json().catch(() => null)
+    const body = updateGroupBodySchema.safeParse(payload)
+    if (!body.success) {
+      return NextResponse.json(
+        { error: 'Dados inválidos', details: body.error.issues },
+        { status: 400 }
+      )
+    }
     const { name, challenge, isPrivate, deadlineAt, allowPublicViewing } =
-      payload
+      body.data
 
     // Omitted fields leave the season's extra rules as they are.
     const special = parseSpecialSettings(payload)
@@ -140,6 +151,15 @@ export async function PATCH(
         {
           error:
             'As regras extras só podem ser alteradas até o prazo da temporada',
+        },
+        { status: 409 }
+      )
+    }
+    if (error instanceof GroupDeadlineLockedError) {
+      return NextResponse.json(
+        {
+          error:
+            'O prazo já passou e as apostas foram reveladas: ele não pode mais ser alterado',
         },
         { status: 409 }
       )

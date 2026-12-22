@@ -48,15 +48,44 @@ export const RATE_LIMITS = {
     windowSeconds: 15 * 60,
     onDatabaseError: 'memory',
   },
-  /** Login attempts on one email; cleared after a successful login. */
-  loginPerEmail: {
+  /**
+   * Login attempts on one email from one IP: the brute-force limit.
+   * Cleared after a successful login.
+   */
+  loginPerEmailAndIp: {
     limit: 5,
+    windowSeconds: 15 * 60,
+    onDatabaseError: 'memory',
+  },
+  /**
+   * Login attempts on one email from any IP (distributed guessing). Loose
+   * on purpose: a tight per-email limit let anyone lock a user out just by
+   * typing wrong passwords for their email. Cleared after a successful login.
+   */
+  loginPerEmail: {
+    limit: 50,
     windowSeconds: 15 * 60,
     onDatabaseError: 'memory',
   },
   /** Sign-up attempts from one IP. */
   registerPerIp: {
     limit: 10,
+    windowSeconds: 60 * 60,
+    onDatabaseError: 'memory',
+  },
+  /** Password reset requests from one IP. */
+  forgotPasswordPerIp: {
+    limit: 10,
+    windowSeconds: 60 * 60,
+    onDatabaseError: 'memory',
+  },
+  /**
+   * Reset emails sent to one address (any IP). Over the limit the request
+   * still answers success but sends nothing, so it never reveals whether
+   * the address has an account, and nobody can flood someone's inbox.
+   */
+  forgotPasswordPerEmail: {
+    limit: 3,
     windowSeconds: 60 * 60,
     onDatabaseError: 'memory',
   },

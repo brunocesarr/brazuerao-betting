@@ -9,7 +9,7 @@ import { type AxiosResponse } from 'axios'
 
 const API_SOURCE = 'Brazuerao API/bets/special'
 
-/** The client does not throw on 4xx/5xx: surface the server's message. */
+/** Defensive: the client throws on non-2xx, so this only guards odd bodies. */
 function ensureOk<T>(response: AxiosResponse<T & { error?: string }>): T {
   if (response.status >= 400) {
     throw new Error(response.data?.error ?? 'Falha na requisição.')

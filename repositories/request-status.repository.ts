@@ -6,7 +6,13 @@ import {
   isManagerRole,
 } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
+import { getWritableSeasonYear, SeasonClosedError } from '@/lib/season'
 import { unfollowBetGroup } from '@/repositories/user-bet-group.repository'
+import {
+  BetDeadlineError,
+  DefaultBetNotFoundError,
+  updateGroupIdForDefaultUserBet,
+} from '@/repositories/user-bet.repository'
 import { getUserById } from '@/repositories/user.repository'
 import { type CurrentRequestBetGroup, type RequestStatus } from '@/types/domain'
 
@@ -126,6 +132,29 @@ export const getCurrentRequestsByGroupId = async (
   }
 }
 
+/**
+ * Once approved, the member's default bet (made before joining any group)
+ * starts counting in this group. Done here, for the APPROVED member: the
+ * client used to call PATCH /api/bets after approving, which moved the
+ * ADMIN's own default bet instead. Best effort: no default bet, or a group
+ * whose deadline already passed, simply leaves things as they are.
+ */
+const assignDefaultBetOnApproval = async (userId: string, groupId: string) => {
+  try {
+    const season = await getWritableSeasonYear()
+    await updateGroupIdForDefaultUserBet(userId, groupId, season)
+  } catch (error) {
+    if (
+      error instanceof DefaultBetNotFoundError ||
+      error instanceof BetDeadlineError ||
+      error instanceof SeasonClosedError
+    ) {
+      return
+    }
+    console.error('Assign default bet on approval error:', error)
+  }
+}
+
 export const updateRequestStatus = async (
   adminUserId: string,
   userId: string,
@@ -189,6 +218,10 @@ export const updateRequestStatus = async (
         requestStatusId: statusId,
       },
     })
+
+    if (targetStatus.status === RequestStatusEnum.approved) {
+      await assignDefaultBetOnApproval(userId, groupId)
+    }
 
     return {
       groupId: updatedUserBetGroup.groupId,

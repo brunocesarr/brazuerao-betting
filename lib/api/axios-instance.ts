@@ -18,10 +18,8 @@ const defaultConfig: AxiosRequestConfig = {
   headers: {
     'Content-Type': 'application/json',
   },
-  validateStatus: (status) => {
-    // Don't throw for any status - we'll handle errors ourselves
-    return status >= 200 && status < 600
-  },
+  // Non-2xx responses throw (see repositories/apiBrazuerao.ts).
+  validateStatus: (status) => status >= 200 && status < 300,
 }
 
 /**

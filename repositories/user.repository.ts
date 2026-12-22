@@ -30,6 +30,14 @@ export const getUserById = async (userId: string) => {
     where: {
       id: userId,
     },
+    // Never load the password hash into objects that may be serialized.
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      photoUrl: true,
+      createdAt: true,
+    },
   })
 
   return user as UserProfile

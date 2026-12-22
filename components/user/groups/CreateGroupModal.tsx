@@ -407,6 +407,8 @@ export default function CreateEditGroupModal({
     !!existingGroup &&
     (!!existingGroup.seasonClosedAt ||
       new Date(existingGroup.deadlineAt).getTime() <= Date.now())
+  /** Bets are revealed at the deadline, so it can no longer move. */
+  const deadlineLocked = extrasLocked
   const rulesChanged =
     isEditMode &&
     !!ruleSettings &&
@@ -570,7 +572,9 @@ export default function CreateEditGroupModal({
                         {formatDeadline(formData.deadlineAt)}
                       </p>
                       <p className="text-xs text-gray-400">
-                        Depois disso, ninguém envia ou edita apostas.
+                        {deadlineLocked
+                          ? 'O prazo já passou e as apostas foram reveladas: ele não pode mais ser alterado.'
+                          : 'Depois disso, ninguém envia ou edita apostas.'}
                       </p>
                     </div>
                   </div>
@@ -578,6 +582,7 @@ export default function CreateEditGroupModal({
                     value={formData.deadlineAt}
                     onChange={(date) => updateField('deadlineAt', date)}
                     placeholder="Prazo das apostas"
+                    disabled={deadlineLocked}
                     minDate={
                       mode === 'create'
                         ? new Date()

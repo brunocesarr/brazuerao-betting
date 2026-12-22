@@ -98,11 +98,20 @@ describe('credentials login', () => {
       expect.any(Object)
     )
     expect(mocks.consume).toHaveBeenCalledWith(
+      'login:email-ip',
+      'A@B.com|203.0.113.5',
+      expect.any(Object)
+    )
+    expect(mocks.consume).toHaveBeenCalledWith(
       'login:email',
       'A@B.com',
       expect.any(Object)
     )
     expect(mocks.reset).toHaveBeenCalledWith('login:email', 'A@B.com')
+    expect(mocks.reset).toHaveBeenCalledWith(
+      'login:email-ip',
+      'A@B.com|203.0.113.5'
+    )
   })
 
   it('IP over the limit: blocks before touching the database', async () => {
@@ -115,8 +124,22 @@ describe('credentials login', () => {
     expect(mocks.compare).not.toHaveBeenCalled()
   })
 
-  it('email over the limit: blocks even with the right password', async () => {
+  it('email+IP over the limit: blocks even with the right password', async () => {
     mocks.consume.mockResolvedValueOnce(allowed).mockResolvedValueOnce(blocked)
+    mocks.findFirst.mockResolvedValue(USER)
+    mocks.compare.mockResolvedValue(true)
+
+    await expect(
+      authorize({ email: 'a@b.com', password: 'ok' }, REQ)
+    ).rejects.toThrow(TOO_MANY_ATTEMPTS)
+    expect(mocks.findFirst).not.toHaveBeenCalled()
+  })
+
+  it('email over the global limit: blocks even with the right password', async () => {
+    mocks.consume
+      .mockResolvedValueOnce(allowed)
+      .mockResolvedValueOnce(allowed)
+      .mockResolvedValueOnce(blocked)
     mocks.findFirst.mockResolvedValue(USER)
     mocks.compare.mockResolvedValue(true)
 

@@ -288,6 +288,13 @@ export async function reviewSpecialPick(
   return prisma.$transaction(async (tx) => {
     const pick = await loadAuditablePick(pickId, tx)
     await assertGroupManager(adminId, pick.groupId, tx)
+    // An admin judging their own pick could KEEP it and wipe the contests
+    // against it: another admin of the group has to decide.
+    if (pick.userId === adminId) {
+      throw new SpecialPickAuditError(
+        'Você não pode revisar a sua própria aposta extra'
+      )
+    }
 
     if (action === 'DENY') {
       return tx.betSpecialPick.update({

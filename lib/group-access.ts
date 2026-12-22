@@ -15,14 +15,17 @@ export async function canViewGroup(
   if (!group) return false
 
   if (!group.isPrivate && group.allowPublicViewing) return true
-  if (!userId) return false
+  return isApprovedMember(groupId, userId)
+}
 
+/** Whether `userId` is an APPROVED member of the group. */
+export async function isApprovedMember(
+  groupId: string,
+  userId: string | null | undefined
+): Promise<boolean> {
+  if (!userId) return false
   const membership = await prisma.userBetGroup.findFirst({
-    where: {
-      groupId,
-      userId,
-      requestStatus: { status: 'APPROVED' },
-    },
+    where: { groupId, userId, requestStatus: { status: 'APPROVED' } },
     select: { userId: true },
   })
   return membership !== null

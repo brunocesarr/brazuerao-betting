@@ -17,10 +17,10 @@ const createDefaultConfig = (baseURL: string): AxiosRequestConfig => ({
   headers: {
     'Content-Type': 'application/json',
   },
-  validateStatus: (status) => {
-    // Don't throw for any status - we'll handle errors ourselves
-    return status >= 200 && status < 600
-  },
+  // Non-2xx responses throw, and withAPIErrorHandling turns them into typed
+  // APIErrors carrying the server's message. Accepting every status here
+  // used to hand error bodies ({ error }) to callers as if they were data.
+  validateStatus: (status) => status >= 200 && status < 300,
 })
 
 /**

@@ -40,6 +40,34 @@ describe('redactEntries', () => {
     expect(rows[1].predictions).toHaveLength(2)
   })
 
+  it('hides extra picks from outsiders before the lock, not from members', () => {
+    const special = {
+      final: false,
+      lines: [{ kind: 'BONUS', team: 'Remo', position: 1 }],
+    }
+    const withPicks = [
+      { ...entry('me'), special },
+      { ...entry('other'), special },
+    ]
+
+    const forOutsider = redactEntries(withPicks, undefined, false, {
+      viewerIsMember: false,
+    })
+    expect(forOutsider.every((row) => row.special?.lines.length === 0)).toBe(
+      true
+    )
+
+    const [, forMember] = redactEntries(withPicks, 'me', false, {
+      viewerIsMember: true,
+    })
+    expect(forMember.special?.lines).toHaveLength(1)
+
+    expect(
+      redactEntries(withPicks, undefined, true, { viewerIsMember: false })[1]
+        .special?.lines
+    ).toHaveLength(1)
+  })
+
   it('after the lock everything is visible', () => {
     expect(redactEntries(rows, 'me', true)).toBe(rows)
   })

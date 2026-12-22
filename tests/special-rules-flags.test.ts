@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => {
   const tx = {
     groupSeason: { update: vi.fn() },
-    betGroup: { update: vi.fn() },
+    betGroup: { update: vi.fn(), findUniqueOrThrow: vi.fn() },
   }
   return {
     tx,
@@ -48,7 +48,10 @@ import {
   type SpecialRuleSettings,
   SpecialRulesLockedError,
 } from '@/repositories/group-season.repository'
-import { updateBetGroup } from '@/repositories/user-bet-group.repository'
+import {
+  GroupDeadlineLockedError,
+  updateBetGroup,
+} from '@/repositories/user-bet-group.repository'
 
 const FUTURE = new Date(Date.now() + 86_400_000)
 const PAST = new Date(Date.now() - 86_400_000)
@@ -65,8 +68,33 @@ const season = (overrides = {}) => ({
   ...overrides,
 })
 
-const edit = (special?: Partial<SpecialRuleSettings>) =>
-  updateBetGroup('u1', 'g1', 'Bolão', undefined, true, FUTURE, false, special)
+/**
+ * Edits the group as the form does: every field is sent, the deadline
+ * included (by default the one already stored, i.e. unchanged).
+ */
+const edit = (
+  special?: Partial<SpecialRuleSettings>,
+  deadlineAt: Date = storedDeadline
+) =>
+  updateBetGroup(
+    'u1',
+    'g1',
+    'Bolão',
+    undefined,
+    true,
+    deadlineAt,
+    false,
+    special
+  )
+
+let storedDeadline = FUTURE
+/** Stores a season entry and makes `edit` resend its deadline. */
+const stored = (overrides: Record<string, unknown> = {}) => {
+  const row = season(overrides)
+  storedDeadline = row.deadlineAt as Date
+  mocks.ensureGroupSeason.mockResolvedValue(row)
+  return row
+}
 
 describe('updateBetGroup: extra rules are per season and lock at the deadline', () => {
   beforeEach(() => {
@@ -79,6 +107,9 @@ describe('updateBetGroup: extra rules are per season and lock at the deadline', 
       isPrivate: true,
       allowPublicViewing: false,
     })
+    mocks.tx.betGroup.findUniqueOrThrow.mockResolvedValue({
+      deadlineAt: FUTURE,
+    })
     mocks.setGroupSeasonDeadline.mockImplementation(async () => season())
     // The write returns the row as stored: season defaults + what was sent.
     mocks.tx.groupSeason.update.mockImplementation(
@@ -87,7 +118,7 @@ describe('updateBetGroup: extra rules are per season and lock at the deadline', 
   })
 
   it('changes the flags before the deadline', async () => {
-    mocks.ensureGroupSeason.mockResolvedValue(season())
+    stored()
     const group = await edit({ bonus: true, kamikaze: true })
 
     expect(mocks.tx.groupSeason.update).toHaveBeenCalledWith(
@@ -105,7 +136,7 @@ describe('updateBetGroup: extra rules are per season and lock at the deadline', 
   })
 
   it('rejects a change after the deadline', async () => {
-    mocks.ensureGroupSeason.mockResolvedValue(season({ deadlineAt: PAST }))
+    stored({ deadlineAt: PAST })
     await expect(edit({ bonus: true, kamikaze: false })).rejects.toBeInstanceOf(
       SpecialRulesLockedError
     )
@@ -113,16 +144,14 @@ describe('updateBetGroup: extra rules are per season and lock at the deadline', 
   })
 
   it('rejects a change once the season is closed', async () => {
-    mocks.ensureGroupSeason.mockResolvedValue(season({ closedAt: new Date() }))
+    stored({ closedAt: new Date() })
     await expect(edit({ bonus: true, kamikaze: false })).rejects.toBeInstanceOf(
       SpecialRulesLockedError
     )
   })
 
   it('re-sending the same flags after the deadline is not a change', async () => {
-    mocks.ensureGroupSeason.mockResolvedValue(
-      season({ deadlineAt: PAST, bonusRuleEnabled: true })
-    )
+    stored({ deadlineAt: PAST, bonusRuleEnabled: true })
     const group = await edit({ bonus: true, kamikaze: false })
     expect(mocks.tx.groupSeason.update).not.toHaveBeenCalled()
     expect(group).toMatchObject({
@@ -132,9 +161,7 @@ describe('updateBetGroup: extra rules are per season and lock at the deadline', 
   })
 
   it('leaves the flags alone when none are sent', async () => {
-    mocks.ensureGroupSeason.mockResolvedValue(
-      season({ deadlineAt: PAST, kamikazeRuleEnabled: true })
-    )
+    stored({ deadlineAt: PAST, kamikazeRuleEnabled: true })
     const group = await edit(undefined)
     expect(mocks.tx.groupSeason.update).not.toHaveBeenCalled()
     expect(group.kamikazeRuleEnabled).toBe(true)
@@ -142,9 +169,7 @@ describe('updateBetGroup: extra rules are per season and lock at the deadline', 
 
   describe('customization (multiplier, penalty, bonus points)', () => {
     it('saves new values before the deadline and returns them', async () => {
-      mocks.ensureGroupSeason.mockResolvedValue(
-        season({ kamikazeRuleEnabled: true })
-      )
+      stored({ kamikazeRuleEnabled: true })
       const group = await edit({
         kamikazeMultiplier: 5,
         kamikazePenalty: 2,
@@ -171,7 +196,7 @@ describe('updateBetGroup: extra rules are per season and lock at the deadline', 
     })
 
     it('is locked after the deadline like the on/off switches', async () => {
-      mocks.ensureGroupSeason.mockResolvedValue(season({ deadlineAt: PAST }))
+      stored({ deadlineAt: PAST })
       await expect(edit({ kamikazeMultiplier: 4 })).rejects.toBeInstanceOf(
         SpecialRulesLockedError
       )
@@ -179,20 +204,94 @@ describe('updateBetGroup: extra rules are per season and lock at the deadline', 
     })
 
     it('re-sending the stored values after the deadline is not a change', async () => {
-      mocks.ensureGroupSeason.mockResolvedValue(
-        season({ deadlineAt: PAST, kamikazeMultiplier: 4, kamikazePenalty: 6 })
-      )
+      stored({ deadlineAt: PAST, kamikazeMultiplier: 4, kamikazePenalty: 6 })
       const group = await edit({ kamikazeMultiplier: 4, kamikazePenalty: 6 })
       expect(mocks.tx.groupSeason.update).not.toHaveBeenCalled()
       expect(group).toMatchObject({ kamikazeMultiplier: 4, kamikazePenalty: 6 })
     })
 
     it('null points mean automatic and can be restored', async () => {
-      mocks.ensureGroupSeason.mockResolvedValue(
-        season({ kamikazePenalty: 9, bonusPoints: 8 })
-      )
+      stored({ kamikazePenalty: 9, bonusPoints: 8 })
       const group = await edit({ kamikazePenalty: null, bonusPoints: null })
       expect(group).toMatchObject({ kamikazePenalty: null, bonusPoints: null })
     })
+  })
+})
+
+describe('updateBetGroup: the deadline locks once bets are revealed', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.clearAllMocks()
+    mocks.tx.betGroup.update.mockResolvedValue({
+      id: 'g1',
+      name: 'Bolão',
+      challenge: null,
+      isPrivate: true,
+      allowPublicViewing: false,
+    })
+    mocks.tx.betGroup.findUniqueOrThrow.mockResolvedValue({
+      deadlineAt: FUTURE,
+    })
+    mocks.setGroupSeasonDeadline.mockImplementation(
+      async (_g: string, _y: number, deadlineAt: Date) => season({ deadlineAt })
+    )
+  })
+
+  it('moves an open deadline', async () => {
+    stored()
+    const later = new Date(FUTURE.getTime() + 86_400_000)
+    const group = await edit(undefined, later)
+    expect(mocks.setGroupSeasonDeadline).toHaveBeenCalledWith(
+      'g1',
+      2026,
+      later,
+      mocks.tx
+    )
+    expect(group.deadlineAt).toEqual(later)
+  })
+
+  it('refuses to reopen a deadline that already passed', async () => {
+    stored({ deadlineAt: PAST })
+    await expect(edit(undefined, FUTURE)).rejects.toBeInstanceOf(
+      GroupDeadlineLockedError
+    )
+    expect(mocks.setGroupSeasonDeadline).not.toHaveBeenCalled()
+    expect(mocks.tx.betGroup.update).not.toHaveBeenCalled()
+  })
+
+  it('blocks the extend / change rules / restore trick at the first step', async () => {
+    stored({ deadlineAt: PAST })
+    await expect(edit({ bonus: true }, FUTURE)).rejects.toBeDefined()
+    expect(mocks.tx.groupSeason.update).not.toHaveBeenCalled()
+    expect(mocks.setGroupSeasonDeadline).not.toHaveBeenCalled()
+  })
+
+  it('still saves the other fields when the passed deadline is resent', async () => {
+    stored({ deadlineAt: PAST })
+    const group = await edit(undefined)
+    expect(mocks.setGroupSeasonDeadline).not.toHaveBeenCalled()
+    expect(mocks.tx.betGroup.update).toHaveBeenCalled()
+    expect(group.deadlineAt).toEqual(PAST)
+  })
+
+  it('keeps a closed season deadline without failing the edit', async () => {
+    stored({ deadlineAt: PAST, closedAt: new Date() })
+    const group = await edit(undefined, FUTURE)
+    expect(mocks.setGroupSeasonDeadline).not.toHaveBeenCalled()
+    expect(group.deadlineAt).toEqual(PAST)
+  })
+
+  it('a group without a season entry starts from its legacy deadline', async () => {
+    mocks.tx.betGroup.findUniqueOrThrow.mockResolvedValue({ deadlineAt: PAST })
+    stored({ deadlineAt: PAST })
+    await expect(edit(undefined, FUTURE)).rejects.toBeInstanceOf(
+      GroupDeadlineLockedError
+    )
+    expect(mocks.ensureGroupSeason).toHaveBeenCalledWith(
+      'g1',
+      2026,
+      PAST,
+      mocks.tx
+    )
   })
 })
