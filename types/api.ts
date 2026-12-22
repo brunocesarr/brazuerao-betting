@@ -166,6 +166,16 @@ export interface FinalStandingsAPIResponse {
   table: TeamPositionAPIResponse[]
 }
 
+/**
+ * The table a group's ranking is scored against: the final one once the
+ * group-season is closed, the live one while it is open.
+ */
+export interface GroupScoringTableAPIResponse {
+  year: number
+  closed: boolean
+  table: TeamPositionAPIResponse[]
+}
+
 /** A rule as a group scored it in one season (frozen snapshot). */
 export interface SeasonRuleAPIResponse {
   id: string
@@ -177,6 +187,8 @@ export interface SeasonRuleAPIResponse {
     rangeStart: number
     rangeEnd: number
   }[]
+  /** Its teams may also score in later rules (legacy frozen seasons). */
+  cumulative?: boolean
 }
 
 export interface GroupSeasonRulesAPIResponse {

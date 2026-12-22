@@ -1,7 +1,9 @@
 import { prisma } from '@/lib/prisma'
 import { isTableComplete } from '@/lib/season-lifecycle'
+import { getStandings } from '@/lib/standings'
 import {
   type FinalStandingsAPIResponse,
+  type GroupScoringTableAPIResponse,
   type TeamPositionAPIResponse,
 } from '@/types/api'
 
@@ -70,4 +72,22 @@ export async function getFinalStandingsForGroup(
     partial: !isTableComplete(table, 1),
     table,
   }
+}
+
+/**
+ * The table a group's ranking is scored against right now: the frozen
+ * final table once the group-season is closed, otherwise the season's
+ * table (live during the active season). Throws when no table exists.
+ */
+export async function getScoringTableForGroup(
+  groupId: string,
+  year: number
+): Promise<GroupScoringTableAPIResponse> {
+  const final = await getFinalStandingsForGroup(groupId, year)
+  if (final.closed && final.table.length > 0) {
+    return { year, closed: true, table: final.table }
+  }
+
+  const table = parseStoredTable(await getStandings(year))
+  return { year, closed: final.closed, table }
 }

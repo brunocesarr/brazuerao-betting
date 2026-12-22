@@ -7,6 +7,7 @@ import {
   type ActiveSeasonAPIResponse,
   type FinalStandingsAPIResponse,
   type GroupHistoryAPIResponse,
+  type GroupScoringTableAPIResponse,
   type GroupSeasonRulesAPIResponse,
   type SeasonRuleAPIResponse,
   type SeasonSummaryAPIResponse,
@@ -326,6 +327,27 @@ async function getScoreForLeaderboardGroup(
 }
 
 /**
+ * Table a group's ranking is scored against: final once closed, live while
+ * open. Never cached on the device: the live table changes every round.
+ */
+async function getGroupScoringTable(
+  groupId: string,
+  season: number
+): Promise<GroupScoringTableAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(`/leaderboard/${groupId}/table`, {
+      params: { season },
+    })
+
+    // Defensive: the HTTP client does not throw on 4xx/5xx.
+    if (!data || !Array.isArray(data.table)) {
+      throw new Error(data?.error ?? 'Falha ao carregar a tabela do grupo.')
+    }
+    return data as GroupScoringTableAPIResponse
+  }, `${API_SOURCE}/leaderboard/${groupId}/table`)
+}
+
+/**
  * Final table a group's season was scored against (closed seasons only)
  */
 async function getGroupFinalStandings(
@@ -377,6 +399,7 @@ export {
   getBrazilianLeagueByGloboEsporte,
   getGroupFinalStandings,
   getGroupHistory,
+  getGroupScoringTable,
   getIndividualUserScore,
   getLeaderboardGroupRules,
   getLeaderboardGroups,

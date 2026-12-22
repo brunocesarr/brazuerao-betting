@@ -47,6 +47,14 @@ const HeadToHeadSection = dynamic(
   () => import('@/components/leaderboard/HeadToHeadSection'),
   { ssr: false }
 )
+const WhatIfSimulator = dynamic(
+  () => import('@/components/leaderboard/WhatIfSimulator'),
+  { ssr: false }
+)
+const GroupConsensusSection = dynamic(
+  () => import('@/components/leaderboard/GroupConsensusSection'),
+  { ssr: false }
+)
 const RecapShareButton = dynamic(
   () => import('@/components/leaderboard/RecapShareButton'),
   {
@@ -328,11 +336,34 @@ export default function LeaderboardPage() {
               </>
             )}
 
-            {/* Bets are secret until they lock: never offer the comparison before. */}
+            {/* Bets are secret until they lock: the comparison, the group's
+                average bet and the simulator all need everybody's bet, so
+                none of them is offered before. */}
             {isExpired && leaderboard.length >= 2 && (
               <HeadToHeadSection
                 key={`${selectedGroup}-${selectedSeason}`}
                 entries={leaderboard}
+                currentUserId={myEntry?.userId}
+              />
+            )}
+
+            {isExpired && leaderboard.length >= 2 && (
+              <GroupConsensusSection
+                key={`consensus-${selectedGroup}-${selectedSeason}`}
+                groupId={selectedGroup}
+                season={selectedSeason}
+                entries={leaderboard}
+                currentUserId={myEntry?.userId}
+              />
+            )}
+
+            {isExpired && leaderboard.length > 0 && (
+              <WhatIfSimulator
+                key={`whatif-${selectedGroup}-${selectedSeason}`}
+                groupId={selectedGroup}
+                season={selectedSeason}
+                entries={leaderboard}
+                rules={seasonRules}
                 currentUserId={myEntry?.userId}
               />
             )}

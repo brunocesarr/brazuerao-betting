@@ -5,6 +5,7 @@ import BettingEmptyState from '@/components/betting/BettingEmptyState'
 import BettingHeader, {
   type BettingStatus,
 } from '@/components/betting/BettingHeader'
+import { restrictToVerticalAxis } from '@/components/betting/dnd'
 import PositionPickerDialog from '@/components/betting/PositionPickerDialog'
 import PredictionSummary from '@/components/betting/PredictionSummary'
 import SaveBar from '@/components/betting/SaveBar'
@@ -45,7 +46,6 @@ import {
   DndContext,
   type DragEndEvent,
   KeyboardSensor,
-  type Modifier,
   PointerSensor,
   type UniqueIdentifier,
   useSensor,
@@ -74,12 +74,6 @@ import {
   useRef,
   useState,
 } from 'react'
-
-/** Keeps dragged rows on the vertical axis (no extra dependency needed). */
-const restrictToVerticalAxis: Modifier = ({ transform }) => ({
-  ...transform,
-  x: 0,
-})
 
 /** Short haptic tick on Android (iOS Safari ignores it). */
 const vibrate = () => {

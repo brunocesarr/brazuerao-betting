@@ -44,6 +44,7 @@ import {
   type TeamPositionAPIResponse,
 } from '@/types/api'
 import { type SpecialBreakdown, type SpecialLine } from '@/types/domain'
+import { rankLeaderboard as rankByScore } from '@/utils/ranking.utils'
 
 type RuleScore = { ruleId: string; score: number; teams: string[] }
 
@@ -97,48 +98,9 @@ const getUserScore = async (
   }
 }
 
-const ruleScoreAt = (entry: ScoredEntry, index: number) =>
-  entry.score[index]?.score || 0
-
-/** Total first, then each rule in priority order, then name. */
-const compareEntries = (a: ScoredEntry, b: ScoredEntry) => {
-  if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore
-
-  for (let i = 0; i < Math.max(a.score.length, b.score.length); i++) {
-    const diff = ruleScoreAt(b, i) - ruleScoreAt(a, i)
-    if (diff !== 0) return diff
-  }
-
-  return a.username.localeCompare(b.username)
-}
-
-/** Truly tied: same total AND same score on every rule. */
-const isSameScore = (a: ScoredEntry, b: ScoredEntry) => {
-  if (a.totalScore !== b.totalScore) return false
-  for (let i = 0; i < Math.max(a.score.length, b.score.length); i++) {
-    if (ruleScoreAt(a, i) !== ruleScoreAt(b, i)) return false
-  }
-  return true
-}
-
-/**
- * Sorts and assigns positions using the SAME criteria as the tie-break, so a
- * user ahead on any rule never shares a position (competition ranking:
- * 1, 1, 3). The alphabetical fallback only orders the display.
- */
-export const rankLeaderboard = (entries: ScoredEntry[]): LeaderboardEntry[] => {
-  const sorted = [...entries].sort(compareEntries)
-  const ranked: LeaderboardEntry[] = []
-
-  sorted.forEach((entry, index) => {
-    const previous = ranked[index - 1]
-    const position =
-      previous && isSameScore(previous, entry) ? previous.position : index + 1
-    ranked.push({ ...entry, position })
-  })
-
-  return ranked
-}
+/** Re-exported: the ranking order lives in a pure util (also used client-side). */
+export const rankLeaderboard = (entries: ScoredEntry[]): LeaderboardEntry[] =>
+  rankByScore(entries)
 
 type StoredPick = SpecialPickInput & { userId: string; contests: number }
 
