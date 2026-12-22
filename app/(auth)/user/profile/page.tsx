@@ -22,7 +22,8 @@ import {
 import Link from 'next/link'
 
 export default function ProfilePage() {
-  const { user, userGroups, userBets, isLoading, updateProfile } = useAuth()
+  const { user, userGroups, userBets, isLoading, isSaving, updateProfile } =
+    useAuth()
   const { year: seasonYear, season } = useSeason()
   // Hooks must run before any early return below.
   const { isSiteAdmin } = useIsSiteAdmin(user?.id)
@@ -103,7 +104,7 @@ export default function ProfilePage() {
               <ProfileForm
                 user={user}
                 onSubmit={updateProfile}
-                isUpdating={isLoading}
+                isUpdating={isLoading || isSaving}
               />
             </section>
           </main>

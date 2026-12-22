@@ -54,7 +54,7 @@ export async function POST(
     if (error instanceof GroupSeasonFinalizeError) {
       return NextResponse.json(
         { error: error.message, code: error.code, ...error.details },
-        { status: 409 }
+        { status: error.code === 'OWNER_ONLY' ? 403 : 409 }
       )
     }
     console.error('Erro ao finalizar o bolão do grupo:', error)

@@ -5,6 +5,7 @@ import {
   assertGroupOwner,
   GroupForbiddenError,
   isGroupOwner,
+  isManagerRole,
   ownsGroup,
 } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
@@ -144,6 +145,9 @@ export const getUserGroups = async (
     const userGroupRelations = await prisma.userBetGroup.findMany({
       where: {
         userId,
+        // A rejection is kept only to block the user; it is not a group of
+        // theirs.
+        requestStatus: { status: { not: 'REJECTED' } },
       },
       orderBy: {
         updatedAt: 'desc',
@@ -575,11 +579,43 @@ export const createNewBetGroup = async (
   }
 }
 
-export const deleteBetGroup = async (userId: string, groupId: string) => {
+/** Thrown when the typed confirmation does not match the group's name. */
+export class GroupNameMismatchError extends Error {
+  constructor() {
+    super('The confirmation does not match the group name')
+    this.name = 'GroupNameMismatchError'
+  }
+}
+
+/** Thrown when the owner leaves a group with nobody to hand it to. */
+export class NoSuccessorError extends Error {
+  constructor() {
+    super('No other approved member to take the group over')
+    this.name = 'NoSuccessorError'
+  }
+}
+
+const sameName = (a: string, b: string) =>
+  a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR')
+
+/**
+ * Deletes the group with every season's bets and history (cascade). Only
+ * the owner, and only after typing the group's name: it used to happen
+ * on a plain "leave" click.
+ */
+export const deleteBetGroup = async (
+  userId: string,
+  groupId: string,
+  confirmName: string
+) => {
   try {
-    // Only the group's owner may delete it (cascades bets and history);
-    // other admins can only leave.
     await assertGroupOwner(userId, groupId)
+
+    const group = await prisma.betGroup.findUniqueOrThrow({
+      where: { id: groupId },
+      select: { name: true },
+    })
+    if (!sameName(group.name, confirmName)) throw new GroupNameMismatchError()
 
     await prisma.betGroup.delete({
       where: {
@@ -590,6 +626,52 @@ export const deleteBetGroup = async (userId: string, groupId: string) => {
     console.error('Delete group error:', error)
     throw error
   }
+}
+
+/**
+ * The user leaves the group. The owner hands it over first: to the oldest
+ * other approved admin, else the oldest approved member, who becomes
+ * ADMIN and owner. With nobody to hand it to, the owner must delete it.
+ */
+export const leaveBetGroup = async (userId: string, groupId: string) => {
+  if (!(await isGroupOwner(userId, groupId))) {
+    return unfollowBetGroup(userId, groupId)
+  }
+
+  const adminRole = await prisma.roleGroup.findFirstOrThrow({
+    where: { name: 'ADMIN' },
+  })
+
+  return prisma.$transaction(async (tx) => {
+    const candidates = await tx.userBetGroup.findMany({
+      where: {
+        groupId,
+        userId: { not: userId },
+        requestStatus: { status: 'APPROVED' },
+      },
+      include: { roleGroup: { select: { name: true } } },
+      orderBy: { createdAt: 'asc' },
+    })
+    const successor =
+      candidates.find((member) => isManagerRole(member.roleGroup.name)) ??
+      candidates[0]
+    if (!successor) throw new NoSuccessorError()
+
+    if (!isManagerRole(successor.roleGroup.name)) {
+      await tx.userBetGroup.update({
+        where: { groupId_userId: { groupId, userId: successor.userId } },
+        data: { roleGroupId: adminRole.id },
+      })
+    }
+    await tx.betGroup.update({
+      where: { id: groupId },
+      data: { createdById: successor.userId },
+    })
+    await tx.userBetGroup.delete({
+      where: { groupId_userId: { groupId, userId } },
+    })
+    return { newOwnerId: successor.userId }
+  })
 }
 
 export const joinBetGroup = async (userId: string, groupId: string) => {
@@ -608,24 +690,36 @@ export const joinBetGroup = async (userId: string, groupId: string) => {
       }),
     ])
 
+    // Someone an administrator rejected cannot ask again (until an admin
+    // unblocks them).
+    const existing = await prisma.userBetGroup.findUnique({
+      where: { groupId_userId: { groupId: group.id, userId } },
+      include: { requestStatus: true },
+    })
+    if (existing?.requestStatus.status === 'REJECTED') {
+      throw new MembershipRejectedError()
+    }
+
     // A double click sends two requests: the second one finds the row the
     // first created (unique groupId+userId) and returns it instead of a 500.
-    let userBetGroup
-    try {
-      userBetGroup = await prisma.userBetGroup.create({
-        data: {
-          groupId: group.id,
-          userId,
-          requestStatusId: pendingRequestStatus.id,
-          roleGroupId: userRole.id,
-        },
-      })
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error
-      userBetGroup = await prisma.userBetGroup.findUniqueOrThrow({
-        where: { groupId_userId: { groupId: group.id, userId } },
-      })
+    const createJoinRequest = async () => {
+      try {
+        return await prisma.userBetGroup.create({
+          data: {
+            groupId: group.id,
+            userId,
+            requestStatusId: pendingRequestStatus.id,
+            roleGroupId: userRole.id,
+          },
+        })
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error
+        return prisma.userBetGroup.findUniqueOrThrow({
+          where: { groupId_userId: { groupId: group.id, userId } },
+        })
+      }
     }
+    const userBetGroup = existing ?? (await createJoinRequest())
 
     return {
       groupId: group.id,
@@ -644,14 +738,17 @@ export const joinBetGroup = async (userId: string, groupId: string) => {
   }
 }
 
+/**
+ * The user leaves the group. A rejection is kept (deleting it would let
+ * them ask again or come back through the invite link).
+ */
 export const unfollowBetGroup = async (userId: string, groupId: string) => {
   try {
-    await prisma.userBetGroup.delete({
+    await prisma.userBetGroup.deleteMany({
       where: {
-        groupId_userId: {
-          userId,
-          groupId,
-        },
+        userId,
+        groupId,
+        requestStatus: { status: { not: 'REJECTED' } },
       },
     })
   } catch (error) {
@@ -668,6 +765,14 @@ export class InviteNotFoundError extends Error {
   constructor() {
     super('Invite not found')
     this.name = 'InviteNotFoundError'
+  }
+}
+
+/** An administrator rejected (or removed) this user from the group. */
+export class MembershipRejectedError extends Error {
+  constructor() {
+    super('Membership was rejected by an administrator')
+    this.name = 'MembershipRejectedError'
   }
 }
 

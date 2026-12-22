@@ -6,8 +6,15 @@ import {
   isManagerRole,
 } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
-import { getWritableSeasonYear, SeasonClosedError } from '@/lib/season'
-import { unfollowBetGroup } from '@/repositories/user-bet-group.repository'
+import {
+  getActiveSeasonYear,
+  getWritableSeasonYear,
+  SeasonClosedError,
+} from '@/lib/season'
+import {
+  getGroupDeadline,
+  getGroupSeason,
+} from '@/repositories/group-season.repository'
 import {
   BetDeadlineError,
   DefaultBetNotFoundError,
@@ -155,6 +162,86 @@ const assignDefaultBetOnApproval = async (userId: string, groupId: string) => {
   }
 }
 
+/** Thrown when an approved member can no longer be taken out of the ranking. */
+export class MemberLockedError extends Error {
+  constructor() {
+    super('Approved members cannot be removed after the deadline')
+    this.name = 'MemberLockedError'
+  }
+}
+
+/** Thrown when unblocking someone who is not rejected. */
+export class NotRejectedError extends Error {
+  constructor() {
+    super('This user is not rejected')
+    this.name = 'NotRejectedError'
+  }
+}
+
+/**
+ * Bets of the active season are revealed (deadline passed) and the
+ * group's season is not finalized yet.
+ */
+const isRankingLocked = async (groupId: string): Promise<boolean> => {
+  const year = await getActiveSeasonYear()
+  const groupSeason = await getGroupSeason(groupId, year)
+  if (groupSeason?.closedAt) return false
+  const deadline = await getGroupDeadline(groupId, year)
+  return deadline.getTime() <= Date.now()
+}
+
+/**
+ * Rejects (or removes) a member. The membership row is KEPT with status
+ * REJECTED, so they cannot come back through the invite link nor ask again
+ * until an admin unblocks them; it used to be deleted, which let them
+ * straight back in. Their bets and extra picks in the group for seasons
+ * still open are removed, as is any admin role.
+ */
+const rejectMember = async (
+  userId: string,
+  groupId: string,
+  rejectedStatusId: string
+) => {
+  const userRole = await prisma.roleGroup.findFirstOrThrow({
+    where: { name: 'USER' },
+  })
+  await prisma.$transaction(async (tx) => {
+    await tx.userBetGroup.update({
+      where: { groupId_userId: { groupId, userId } },
+      data: { requestStatusId: rejectedStatusId, roleGroupId: userRole.id },
+    })
+    const openSeasons = (
+      await tx.groupSeason.findMany({
+        where: { groupId, closedAt: null },
+        select: { year: true },
+      })
+    ).map((groupSeason) => groupSeason.year)
+    if (openSeasons.length === 0) return
+    await tx.bet.deleteMany({
+      where: { groupId, userId, season: { in: openSeasons } },
+    })
+    await tx.betSpecialPick.deleteMany({
+      where: { groupId, userId, season: { in: openSeasons } },
+    })
+  })
+}
+
+/**
+ * Lifts a rejection: the row is deleted, so the person may ask to join
+ * again or use the invite link. They are not added to the group.
+ */
+export const unblockMember = async (
+  adminUserId: string,
+  userId: string,
+  groupId: string
+) => {
+  await assertGroupManager(adminUserId, groupId)
+  const { count } = await prisma.userBetGroup.deleteMany({
+    where: { groupId, userId, requestStatus: { status: 'REJECTED' } },
+  })
+  if (count === 0) throw new NotRejectedError()
+}
+
 export const updateRequestStatus = async (
   adminUserId: string,
   userId: string,
@@ -171,7 +258,10 @@ export const updateRequestStatus = async (
     const [target, group, actorIsOwner] = await Promise.all([
       prisma.userBetGroup.findUnique({
         where: { groupId_userId: { groupId, userId } },
-        include: { roleGroup: { select: { name: true } } },
+        include: {
+          roleGroup: { select: { name: true } },
+          requestStatus: { select: { status: true } },
+        },
       }),
       prisma.betGroup.findUnique({
         where: { id: groupId },
@@ -203,8 +293,31 @@ export const updateRequestStatus = async (
     )
     if (!targetStatus) throw new InvalidRequestStatusError()
 
+    // Once bets are revealed, taking an approved member out (pending or
+    // rejected) would drop their bet from the ranking: an admin could
+    // remove a rival who is ahead. Allowed again once the group's season
+    // is finalized (its ranking is frozen).
+    if (
+      target.requestStatus.status === RequestStatusEnum.approved &&
+      targetStatus.status !== RequestStatusEnum.approved &&
+      (await isRankingLocked(groupId))
+    ) {
+      throw new MemberLockedError()
+    }
+
     if (targetStatus.status === RequestStatusEnum.rejected) {
-      return unfollowBetGroup(userId, groupId)
+      await rejectMember(userId, groupId, targetStatus.id)
+      return {
+        groupId,
+        userId,
+        username: userInfo?.name,
+        email: userInfo?.email,
+        requestStatusId: targetStatus.id,
+        requestStatusDescription: targetStatus.status,
+        createdAt: new Date(),
+        role: 'USER',
+        isCreator: false,
+      } as CurrentRequestBetGroup
     }
 
     const updatedUserBetGroup = await prisma.userBetGroup.update({

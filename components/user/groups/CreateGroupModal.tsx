@@ -63,6 +63,8 @@ interface CreateEditGroupModalProps {
   /**
    * `rules` holds the selected rule ids. In edit mode an empty list means
    * "rules could not be loaded, leave them as they are".
+   * Resolve `false` when nothing was saved (cancelled or failed): the
+   * modal then stays open with what was typed.
    */
   onSubmit: (
     group: Omit<
@@ -70,7 +72,7 @@ interface CreateEditGroupModalProps {
       'groupId' | 'userId' | 'roleGroupId' | 'requestStatusId'
     >,
     rules: string[]
-  ) => void
+  ) => Promise<boolean> | boolean
 }
 
 const NAME_MAX = 100
@@ -316,7 +318,7 @@ export default function CreateEditGroupModal({
   const isRuleChecked = (rule: RuleBet) =>
     rule.isDefault || formData.selectedRules.includes(rule.id)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (isSubmitting) return
 
@@ -348,8 +350,13 @@ export default function CreateEditGroupModal({
     const rulesToSend =
       isEditMode && (!ruleSettings || rulesFailed) ? [] : selected
 
-    onSubmit(groupData, rulesToSend)
-    handleClose()
+    try {
+      // Closes only once the server confirmed; on failure the form keeps
+      // what was typed (the error is shown by the caller).
+      if (await onSubmit(groupData, rulesToSend)) handleClose()
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const setPrivacy = (isPrivate: boolean) => {

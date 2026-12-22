@@ -9,6 +9,8 @@ interface ConfirmOptions {
   confirmText?: string
   cancelText?: string
   variant?: 'danger' | 'warning' | 'info'
+  /** The confirm button stays disabled until this text is typed. */
+  requireText?: string
 }
 
 interface ConfirmDialogContextType {
@@ -25,6 +27,8 @@ export function ConfirmDialogProvider({
   children: React.ReactNode
 }) {
   const [isOpen, setIsOpen] = useState(false)
+  /** Remounts the dialog on each open, so its typed text starts empty. */
+  const [openCount, setOpenCount] = useState(0)
   const [options, setOptions] = useState<ConfirmOptions>({
     title: '',
     message: '',
@@ -35,6 +39,7 @@ export function ConfirmDialogProvider({
 
   const confirm = (opts: ConfirmOptions): Promise<boolean> => {
     setOptions(opts)
+    setOpenCount((count) => count + 1)
     setIsOpen(true)
 
     return new Promise<boolean>((resolve) => {
@@ -60,12 +65,14 @@ export function ConfirmDialogProvider({
     <ConfirmDialogContext.Provider value={{ confirm }}>
       {children}
       <ConfirmDialog
+        key={openCount}
         isOpen={isOpen}
         title={options.title}
         message={options.message}
         confirmText={options.confirmText}
         cancelText={options.cancelText}
         variant={options.variant}
+        requireText={options.requireText}
         onConfirm={handleConfirm}
         onCancel={handleCancel}
       />

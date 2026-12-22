@@ -1,5 +1,5 @@
 import { findUnknownBetTeams } from '@/lib/bet-team-guard'
-import { assertGroupManager } from '@/lib/group-roles'
+import { assertGroupManager, isGroupOwner } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeason } from '@/lib/season'
 import {
@@ -44,6 +44,7 @@ export type FinalizeErrorCode =
   | 'NO_TABLE'
   | 'TABLE_INCOMPLETE'
   | 'UNKNOWN_TEAMS'
+  | 'OWNER_ONLY'
 
 /** Expected business errors; the route maps them to 409 with `code`. */
 export class GroupSeasonFinalizeError extends Error {
@@ -386,6 +387,14 @@ export async function finalizeGroupSeason(
       'TABLE_INCOMPLETE',
       `O Brasileirão ${year} ainda não terminou (falta(m) ${missingMatches} jogo(s)).`,
       { missingMatches }
+    )
+  }
+  // Freezing the ranking before the league ends cannot be undone: an admin
+  // leading the ranking could lock in the win. Only the owner decides it.
+  if (!complete && !(await isGroupOwner(userId, groupId))) {
+    throw new GroupSeasonFinalizeError(
+      'OWNER_ONLY',
+      `Só o criador do grupo pode finalizar o bolão antes do fim do Brasileirão ${year}.`
     )
   }
 

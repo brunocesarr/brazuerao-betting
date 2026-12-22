@@ -33,6 +33,9 @@ interface GroupCardProps {
   onExitGroup?: (groupId: string) => void
 }
 
+const FOOTER_ACTION =
+  'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-red-300/80 transition-colors hover:bg-red-500/10 hover:text-red-200'
+
 const ACTION_BASE =
   'inline-flex min-h-11 min-w-0 flex-1 basis-[7.5rem] items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold whitespace-nowrap transition-colors'
 
@@ -214,26 +217,28 @@ export default function GroupCard({
       </div>
 
       {isMyGroup && (
-        <button
-          type="button"
-          onClick={() =>
-            isOwner
-              ? onDeleteGroup?.(group.groupId)
-              : onExitGroup?.(group.groupId)
-          }
-          className="inline-flex min-h-9 items-center justify-center gap-1.5 self-end rounded-lg px-2 py-1 text-xs font-medium text-red-300/80 transition-colors hover:bg-red-500/10 hover:text-red-200"
-        >
-          {isOwner ? (
-            <Trash2 className="h-3.5 w-3.5 shrink-0" />
-          ) : (
+        // The owner can leave (the group is handed over) or delete it;
+        // deleting is a separate, explicit action.
+        <div className="flex flex-wrap items-center justify-end gap-1 self-end">
+          <button
+            type="button"
+            onClick={() => onExitGroup?.(group.groupId)}
+            className={FOOTER_ACTION}
+          >
             <LogOut className="h-3.5 w-3.5 shrink-0" />
+            {isPending ? 'Cancelar solicitação' : 'Sair do grupo'}
+          </button>
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => onDeleteGroup?.(group.groupId)}
+              className={FOOTER_ACTION}
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+              Apagar grupo
+            </button>
           )}
-          {isOwner
-            ? 'Apagar grupo'
-            : isPending
-              ? 'Cancelar solicitação'
-              : 'Sair do grupo'}
-        </button>
+        </div>
       )}
     </article>
   )

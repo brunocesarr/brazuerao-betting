@@ -179,7 +179,8 @@ export async function resetPassword(token: string, newPassword: string) {
 
       await tx.user.update({
         where: { id: verification.userId },
-        data: { password: hashedPassword },
+        // Revokes every session opened before this change.
+        data: { password: hashedPassword, passwordChangedAt: new Date() },
       })
 
       // Any other pending link for this user is now meaningless.

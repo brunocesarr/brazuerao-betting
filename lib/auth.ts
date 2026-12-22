@@ -9,6 +9,11 @@ import {
   RATE_LIMITS,
   resetRateLimit,
 } from '@/lib/rate-limit'
+import {
+  checkSession,
+  type SessionToken,
+  startSession,
+} from '@/lib/session-revocation'
 import { getUserById } from '@/repositories/brazuerao.repository'
 import { compare, hash } from 'bcryptjs'
 import { randomUUID } from 'crypto'
@@ -133,12 +138,24 @@ export const authOptions: NextAuthOptions = {
         token.id = dbUser.id
         token.email = dbUser.email
         token.name = dbUser.name
+        return startSession(token)
       }
 
-      return token
+      // Ends sessions opened before a password change (or of a deleted
+      // account). Throttled: one read every few minutes per session.
+      return checkSession(token, (id) =>
+        prisma.user.findUnique({
+          where: { id },
+          select: { passwordChangedAt: true },
+        })
+      )
     },
 
     async session({ session, token }) {
+      // An empty object is "no session" for getServerSession and
+      // useSession: APIs answer 401 and the client signs out.
+      if ((token as SessionToken).revoked) return {} as typeof session
+
       if (token && session.user) {
         session.user.id = token.id as string
         session.user.email = token.email as string

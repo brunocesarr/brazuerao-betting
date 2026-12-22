@@ -142,6 +142,8 @@ export async function findUnplayedGroupIds(
     client.userBetGroup.findMany({
       where: {
         groupId: { in: ids },
+        // Rejected people are kept (blocked) but are not members.
+        requestStatus: { status: { not: 'REJECTED' } },
         user: { bets: { some: { season: year, groupId: null } } },
       },
       select: { groupId: true },

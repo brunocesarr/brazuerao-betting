@@ -5,7 +5,12 @@ import {
   getCurrentRequestsByGroupId,
   updateUserBetGroup,
 } from '@/repositories/brazuerao.repository'
-import { InvalidRequestStatusError } from '@/repositories/request-status.repository'
+import {
+  InvalidRequestStatusError,
+  MemberLockedError,
+  NotRejectedError,
+  unblockMember,
+} from '@/repositories/request-status.repository'
 import { type CurrentRequestBetGroupAPIResponse } from '@/types/api'
 import { getServerSession } from 'next-auth'
 import { type NextRequest, NextResponse } from 'next/server'
@@ -105,6 +110,16 @@ export async function PATCH(
         { status: 403 }
       )
     }
+    if (error instanceof MemberLockedError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'O prazo já passou: participantes aprovados não podem mais ser removidos até o bolão ser finalizado',
+        },
+        { status: 409 }
+      )
+    }
     if (error instanceof InvalidRequestStatusError) {
       return NextResponse.json(
         { success: false, error: 'Status de solicitação inválido' },
@@ -113,6 +128,53 @@ export async function PATCH(
     }
     return NextResponse.json(
       { success: false, error: 'Falha ao atualizar grupo de aposta' },
+      { status: 500 }
+    )
+  }
+}
+
+const deleteBodySchema = z.object({ userId: z.string().min(1) })
+
+/** Lifts a rejection: the person may ask to join (or use the link) again. */
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ groupId: string }> }
+) {
+  try {
+    const session = await getServerSession(authOptions)
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
+    }
+
+    const body = deleteBodySchema.safeParse(
+      await request.json().catch(() => null)
+    )
+    if (!body.success) {
+      return NextResponse.json(
+        { error: 'Dados inválidos', details: body.error.issues },
+        { status: 400 }
+      )
+    }
+
+    const { groupId } = await params
+    await unblockMember(session.user.id, body.data.userId, groupId)
+    return NextResponse.json({ success: true })
+  } catch (error) {
+    if (error instanceof GroupForbiddenError) {
+      return NextResponse.json(
+        { error: 'Apenas administradores do grupo podem desbloquear' },
+        { status: 403 }
+      )
+    }
+    if (error instanceof NotRejectedError) {
+      return NextResponse.json(
+        { error: 'Esta pessoa não está bloqueada no grupo' },
+        { status: 404 }
+      )
+    }
+    console.error('Erro ao desbloquear participante:', error)
+    return NextResponse.json(
+      { error: 'Falha ao desbloquear participante' },
       { status: 500 }
     )
   }

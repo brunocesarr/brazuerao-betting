@@ -12,6 +12,7 @@ import {
   type GroupSpecialSettings,
   type UserBetGroup,
 } from '@/types/domain'
+import axios from 'axios'
 
 const API_SOURCE = 'Brazuerao API'
 
@@ -117,11 +118,22 @@ async function createNewBetGroup(
 }
 
 /**
- * Delete (owner) or leave (anyone else) a group from the Brazuerão API
+ * Leaves a group (the owner hands it over to another member first)
  */
-async function deleteBetGroup(groupId: string) {
+async function leaveBetGroup(groupId: string) {
   return withAPIErrorHandling(async () => {
     await appBrazuerao.delete(`/user/groups/${groupId}`)
+  }, `${API_SOURCE}/user/groups/${groupId}`)
+}
+
+/**
+ * Deletes a group with all its history (owner only, typing its name)
+ */
+async function deleteBetGroup(groupId: string, confirmName: string) {
+  return withAPIErrorHandling(async () => {
+    await appBrazuerao.delete(`/user/groups/${groupId}?action=delete`, {
+      data: { confirmName },
+    })
   }, `${API_SOURCE}/user/groups/${groupId}`)
 }
 
@@ -182,12 +194,20 @@ async function finalizeGroupSeason(
   force = false
 ): Promise<FinalizeGroupSeasonResponse> {
   return withAPIErrorHandling(async () => {
-    const { data } = await appBrazuerao.post(
-      `/user/groups/${groupId}/finalize`,
-      { force }
-    )
+    // Business refusals (409 with a `code`, e.g. TABLE_INCOMPLETE, or 403
+    // OWNER_ONLY) are outcomes the UI acts on, not exceptions: read them
+    // from the error body. Anything else still throws.
+    const data = await appBrazuerao
+      .post(`/user/groups/${groupId}/finalize`, { force })
+      .then((response) => response.data)
+      .catch((error: unknown) => {
+        const body = axios.isAxiosError(error)
+          ? error.response?.data
+          : undefined
+        if (body?.code) return body
+        throw error
+      })
 
-    // The client does not throw on 4xx/5xx: read the outcome from the body.
     if (data?.finalized) {
       return {
         ok: true as const,
@@ -266,6 +286,17 @@ async function updateUserBetGroup(
 }
 
 /**
+ * Lifts a rejection so the person may ask to join again (group admins)
+ */
+async function unblockGroupMember(groupId: string, userId: string) {
+  return withAPIErrorHandling(async () => {
+    await appBrazuerao.delete(`/user/groups/${groupId}/requests`, {
+      data: { userId },
+    })
+  }, `${API_SOURCE}/user/groups/${groupId}/requests`)
+}
+
+/**
  * Create new user from the Brazuerão API
  */
 async function createNewUser(name: string, email: string, password: string) {
@@ -302,7 +333,9 @@ export {
   getCurrentRequestByBetGroup,
   getUserInfo,
   joinBetGroup,
+  leaveBetGroup,
   setGroupAdmin,
+  unblockGroupMember,
   updateBetGroup,
   updateUserBetGroup,
   updateUserInfo,

@@ -50,7 +50,8 @@ export async function proxy(request: NextRequest) {
       secret: process.env.NEXTAUTH_SECRET,
     })
 
-    if (!token) return redirectToLogin(request)
+    // Revoked sessions (password changed elsewhere) count as signed out.
+    if (!token || token.revoked) return redirectToLogin(request)
 
     const response = NextResponse.next()
     // Páginas autenticadas não devem ficar em cache compartilhado.

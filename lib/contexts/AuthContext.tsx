@@ -15,6 +15,7 @@ import {
   getCurrentRequestByBetGroup,
   getUserInfo,
   joinBetGroup,
+  leaveBetGroup,
   setGroupAdmin as setGroupAdminRequest,
   updateBetGroup,
   updateUserBetGroup,
@@ -47,6 +48,8 @@ interface AuthContextType {
   userGroups: UserBetGroup[]
   userBets: UserBetAPIResponse[]
   isLoading: boolean
+  /** An action is running; the page stays mounted. */
+  isSaving: boolean
 
   // User Actions
   updateProfile: (name: string) => Promise<boolean>
@@ -54,7 +57,10 @@ interface AuthContextType {
   // Group Actions
   createNewGroup: (params: CreateGroupParams) => Promise<UserBetGroup | null>
   updateGroupInfo: (params: UpdateGroupParams) => Promise<UserBetGroup | null>
-  deleteGroup: (groupId: string) => Promise<boolean>
+  /** Deletes the group with all its history (owner, typing its name). */
+  deleteGroup: (groupId: string, confirmName: string) => Promise<boolean>
+  /** Leaves the group; the owner hands it over to another member. */
+  leaveGroup: (groupId: string) => Promise<boolean>
   joinGroup: (groupId: string) => Promise<boolean>
   closeGroupBets: (groupId: string) => Promise<UserBetGroup | null>
   /**
@@ -114,6 +120,7 @@ const ERROR_MESSAGES = {
   CREATE_GROUP: 'Falha ao criar novo grupo.',
   UPDATE_GROUP: 'Falha ao atualizar as informações do grupo.',
   DELETE_GROUP: 'Falha ao deletar o grupo.',
+  LEAVE_GROUP: 'Falha ao sair do grupo.',
   JOIN_GROUP: 'Falha ao incluir no grupo.',
   CLOSE_BETS: 'Falha ao encerrar as apostas do grupo.',
   FINALIZE_SEASON: 'Falha ao finalizar o bolão do grupo.',
@@ -128,6 +135,7 @@ const SUCCESS_MESSAGES = {
   CREATE_GROUP: 'Novo grupo criado com sucesso.',
   UPDATE_GROUP: 'Atualização feita com sucesso.',
   DELETE_GROUP: 'Grupo deletado com sucesso.',
+  LEAVE_GROUP: 'Você saiu do grupo.',
   JOIN_GROUP: 'Inclusão no grupo feita com sucesso.',
   CLOSE_BETS: 'Apostas do grupo encerradas com sucesso.',
   HANDLE_REQUEST: 'Ação realizada com sucesso.',
@@ -157,6 +165,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [userGroups, setUserGroups] = useState<UserBetGroup[]>([])
   const [userBets, setUserBets] = useState<UserBetAPIResponse[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  /**
+   * An action (save, create, leave...) is running. Kept apart from
+   * `isLoading`: the provider shows a full-screen loader while loading,
+   * which unmounted the whole page on every save (an open modal lost what
+   * was typed when the request failed).
+   */
+  const [isSaving, setIsSaving] = useState(false)
 
   // ============================================================================
   // AUTHENTICATION HANDLING
@@ -280,7 +295,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        setIsLoading(true)
+        setIsSaving(true)
 
         const updatedUserInfo = await updateUserInfo(trimmedName)
         setUser(updatedUserInfo)
@@ -299,7 +314,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         handleError(err, ERROR_MESSAGES.UPDATE_USER)
         return false
       } finally {
-        setIsLoading(false)
+        setIsSaving(false)
       }
     },
     [refreshSession, showToast]
@@ -315,7 +330,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const createNewGroup = useCallback(
     async (params: CreateGroupParams): Promise<UserBetGroup | null> => {
       try {
-        setIsLoading(true)
+        setIsSaving(true)
 
         const {
           name,
@@ -349,7 +364,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         handleError(err, ERROR_MESSAGES.CREATE_GROUP)
         return null
       } finally {
-        setIsLoading(false)
+        setIsSaving(false)
       }
     },
     [userBets, showToast]
@@ -361,7 +376,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const updateGroupInfo = useCallback(
     async (params: UpdateGroupParams): Promise<UserBetGroup | null> => {
       try {
-        setIsLoading(true)
+        setIsSaving(true)
 
         const {
           groupId,
@@ -399,7 +414,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         handleError(err, ERROR_MESSAGES.UPDATE_GROUP)
         return null
       } finally {
-        setIsLoading(false)
+        setIsSaving(false)
       }
     },
     [showToast]
@@ -408,28 +423,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   /**
    * Delete a bet group (owner) or leave it (anyone else)
    */
+  const removeGroupLocally = (groupId: string) =>
+    setUserGroups((prev) => prev.filter((group) => group.groupId !== groupId))
+
   const deleteGroup = useCallback(
-    async (groupId: string): Promise<boolean> => {
+    async (groupId: string, confirmName: string): Promise<boolean> => {
       try {
-        setIsLoading(true)
-
-        await deleteBetGroup(groupId)
-
-        setUserGroups((prev) =>
-          prev.filter((group) => group.groupId !== groupId)
-        )
-
-        showToast({
-          type: 'success',
-          message: SUCCESS_MESSAGES.DELETE_GROUP,
-        })
-
+        setIsSaving(true)
+        await deleteBetGroup(groupId, confirmName)
+        removeGroupLocally(groupId)
+        showToast({ type: 'success', message: SUCCESS_MESSAGES.DELETE_GROUP })
         return true
       } catch (err) {
         handleError(err, ERROR_MESSAGES.DELETE_GROUP)
         return false
       } finally {
-        setIsLoading(false)
+        setIsSaving(false)
+      }
+    },
+    [showToast]
+  )
+
+  const leaveGroup = useCallback(
+    async (groupId: string): Promise<boolean> => {
+      try {
+        setIsSaving(true)
+        await leaveBetGroup(groupId)
+        removeGroupLocally(groupId)
+        showToast({ type: 'success', message: SUCCESS_MESSAGES.LEAVE_GROUP })
+        return true
+      } catch (err) {
+        handleError(err, ERROR_MESSAGES.LEAVE_GROUP)
+        return false
+      } finally {
+        setIsSaving(false)
       }
     },
     [showToast]
@@ -441,7 +468,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const joinGroup = useCallback(
     async (groupId: string): Promise<boolean> => {
       try {
-        setIsLoading(true)
+        setIsSaving(true)
 
         const newGroup = await joinBetGroup(groupId)
 
@@ -457,7 +484,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         handleError(err, ERROR_MESSAGES.JOIN_GROUP)
         return false
       } finally {
-        setIsLoading(false)
+        setIsSaving(false)
       }
     },
     [showToast]
@@ -679,10 +706,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       userGroups,
       userBets,
       isLoading,
+      isSaving,
       updateProfile,
       createNewGroup,
       updateGroupInfo,
       deleteGroup,
+      leaveGroup,
       joinGroup,
       closeGroupBets,
       finalizeGroupSeason,
@@ -696,10 +725,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       userGroups,
       userBets,
       isLoading,
+      isSaving,
       updateProfile,
       createNewGroup,
       updateGroupInfo,
       deleteGroup,
+      leaveGroup,
       joinGroup,
       closeGroupBets,
       finalizeGroupSeason,

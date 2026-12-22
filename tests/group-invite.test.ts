@@ -4,11 +4,12 @@ const mocks = vi.hoisted(() => ({
   prisma: {
     roleGroup: { findFirstOrThrow: vi.fn() },
     requestStatus: { findFirstOrThrow: vi.fn() },
-    betGroup: { findUnique: vi.fn() },
+    betGroup: { findUnique: vi.fn(), findFirstOrThrow: vi.fn() },
     userBetGroup: {
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      deleteMany: vi.fn(),
     },
   },
 }))
@@ -35,7 +36,10 @@ import {
 import {
   InviteNotFoundError,
   InviteRejectedError,
+  joinBetGroup,
   joinByInviteCode,
+  MembershipRejectedError,
+  unfollowBetGroup,
 } from '@/repositories/user-bet-group.repository'
 
 describe('invite code helpers', () => {
@@ -124,5 +128,56 @@ describe('joinByInviteCode', () => {
     })
     expect(mocks.prisma.userBetGroup.create).not.toHaveBeenCalled()
     expect(mocks.prisma.userBetGroup.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('rejected users stay blocked', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.prisma.betGroup.findFirstOrThrow.mockResolvedValue({
+      id: 'g1',
+      name: 'Bolão',
+    })
+    mocks.prisma.roleGroup.findFirstOrThrow.mockResolvedValue({ id: 'r-user' })
+    mocks.prisma.requestStatus.findFirstOrThrow.mockResolvedValue({
+      id: 'st-pending',
+    })
+  })
+
+  it('cannot ask to join again', async () => {
+    mocks.prisma.userBetGroup.findUnique.mockResolvedValue({
+      userId: 'u1',
+      requestStatus: { status: 'REJECTED' },
+    })
+    await expect(joinBetGroup('u1', 'g1')).rejects.toBeInstanceOf(
+      MembershipRejectedError
+    )
+    expect(mocks.prisma.userBetGroup.create).not.toHaveBeenCalled()
+  })
+
+  it('a second click on "join" returns the request already made', async () => {
+    mocks.prisma.userBetGroup.findUnique.mockResolvedValue({
+      userId: 'u1',
+      roleGroupId: 'r-user',
+      requestStatusId: 'st-pending',
+      requestStatus: { status: 'PENDING' },
+    })
+    await expect(joinBetGroup('u1', 'g1')).resolves.toMatchObject({
+      groupId: 'g1',
+      requestStatusId: 'st-pending',
+    })
+    expect(mocks.prisma.userBetGroup.create).not.toHaveBeenCalled()
+  })
+
+  it('leaving never deletes a rejection', async () => {
+    await unfollowBetGroup('u1', 'g1')
+    expect(mocks.prisma.userBetGroup.deleteMany).toHaveBeenCalledWith({
+      where: {
+        userId: 'u1',
+        groupId: 'g1',
+        requestStatus: { status: { not: 'REJECTED' } },
+      },
+    })
   })
 })

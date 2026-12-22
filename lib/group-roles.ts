@@ -35,7 +35,10 @@ export const ownsGroup = (
   return role === 'ADMIN'
 }
 
-/** Throws GroupForbiddenError unless `userId` is ADMIN or ROOT of the group. */
+/**
+ * Throws GroupForbiddenError unless `userId` is an APPROVED ADMIN or ROOT of
+ * the group. An admin put back to pending or rejected manages nothing.
+ */
 export async function assertGroupManager(
   userId: string,
   groupId: string,
@@ -46,20 +49,29 @@ export async function assertGroupManager(
       userId,
       groupId,
       roleGroup: { name: { in: [...GROUP_MANAGER_ROLES] } },
+      requestStatus: { status: 'APPROVED' },
     },
   })
   if (!relation) throw new GroupForbiddenError()
   return relation
 }
 
-/** Throws GroupForbiddenError unless `userId` belongs to the group. */
+/**
+ * Throws GroupForbiddenError unless `userId` belongs to the group: approved,
+ * or pending (a pending member may bet while waiting; it only counts once
+ * approved). Rejected people are not members.
+ */
 export async function assertGroupMember(
   userId: string,
   groupId: string,
   client: Tx = prisma
 ): Promise<UserBetGroup> {
-  const relation = await client.userBetGroup.findUnique({
-    where: { groupId_userId: { groupId, userId } },
+  const relation = await client.userBetGroup.findFirst({
+    where: {
+      groupId,
+      userId,
+      requestStatus: { status: { not: 'REJECTED' } },
+    },
   })
   if (!relation) throw new GroupForbiddenError('Not a member of this group')
   return relation

@@ -15,7 +15,8 @@ interface MyGroupsTabProps {
   seasonYear: number
   onCreateClick: () => void
   onSelectGroup: (group: UserBetGroup) => void
-  onDeleteGroup: (groupId: string) => void
+  onDeleteGroup: (groupId: string, confirmName: string) => void
+  onLeaveGroup: (groupId: string) => void
 }
 
 type Filter = 'all' | 'admin' | 'pending'
@@ -23,6 +24,7 @@ type Filter = 'all' | 'admin' | 'pending'
 export default function MyGroupsTab({
   onSelectGroup,
   onDeleteGroup,
+  onLeaveGroup,
   groups,
   selectedGroupId,
   season,
@@ -61,16 +63,40 @@ export default function MyGroupsTab({
 
   const handleDeleteGroup = async (groupId: string) => {
     const group = groups.find((g) => g.groupId === groupId)
+    if (!group) return
     const result = await confirm({
-      title: group ? `Grupo: ${group.name}` : 'Atenção',
-      message: 'Deseja seguir com a ação?',
-      confirmText: 'Sim',
-      cancelText: 'Não',
+      title: `Apagar o grupo ${group.name}`,
+      message:
+        'O grupo será apagado para todos, com as apostas e o histórico de todas as temporadas. Não há como desfazer. Se você só quer sair, use "Sair do grupo": ele passa para outro participante.',
+      confirmText: 'Apagar grupo',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+      requireText: group.name,
+    })
+
+    if (result) {
+      onDeleteGroup(groupId, group.name)
+    }
+  }
+
+  const handleLeaveGroup = async (groupId: string) => {
+    const group = groups.find((g) => g.groupId === groupId)
+    if (!group) return
+    const pending = isPending(group)
+    const result = await confirm({
+      title: pending ? 'Cancelar solicitação' : `Sair do grupo ${group.name}`,
+      message: pending
+        ? 'Sua solicitação para entrar no grupo será cancelada.'
+        : group.isOwner
+          ? 'O grupo passa para outro administrador (ou, se não houver, para o participante mais antigo), que vira o novo criador. Sua aposta neste grupo deixa de contar.'
+          : 'Sua aposta neste grupo deixa de contar no ranking. Deseja sair?',
+      confirmText: pending ? 'Cancelar solicitação' : 'Sair',
+      cancelText: 'Voltar',
       variant: 'danger',
     })
 
     if (result) {
-      onDeleteGroup(groupId)
+      onLeaveGroup(groupId)
     }
   }
 
@@ -149,7 +175,7 @@ export default function MyGroupsTab({
                 season={season}
                 seasonYear={seasonYear}
                 onDeleteGroup={handleDeleteGroup}
-                onExitGroup={handleDeleteGroup}
+                onExitGroup={handleLeaveGroup}
                 onSelectGroup={handleSelectGroup}
               />
             ))}

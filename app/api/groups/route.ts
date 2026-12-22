@@ -33,7 +33,13 @@ export async function GET() {
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { userBetGroups: { select: { groupId: true } } },
+      // Rejected people are not members: private details stay hidden.
+      select: {
+        userBetGroups: {
+          where: { requestStatus: { status: { not: 'REJECTED' } } },
+          select: { groupId: true },
+        },
+      },
     })
     if (!user) {
       return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
