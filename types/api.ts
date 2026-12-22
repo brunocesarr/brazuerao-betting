@@ -5,6 +5,7 @@
 
 import { type RuleTypeEnum } from '@/constants/constants'
 import { type CurrentRequestBetGroup } from '@/types/domain'
+import { type GroupAchievements } from '@/utils/achievements.utils'
 
 // ============================================================================
 // SEASON MODELS
@@ -52,6 +53,11 @@ export interface GroupHistoryEntryAPIResponse {
   /** Everyone tied for last place: who pays. Older APIs omit it. */
   payers?: { userId: string; username: string; totalScore: number }[]
   me: { position: number; totalScore: number } | null
+}
+
+/** Medals and Hall of Fame of a group (closed seasons only). */
+export type GroupAchievementsAPIResponse = GroupAchievements & {
+  groupId: string
 }
 
 export interface GroupHistoryAPIResponse {

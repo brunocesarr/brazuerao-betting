@@ -6,6 +6,7 @@ import localStorageService from '@/services/local-storage.service'
 import {
   type ActiveSeasonAPIResponse,
   type FinalStandingsAPIResponse,
+  type GroupAchievementsAPIResponse,
   type GroupHistoryAPIResponse,
   type GroupScoringTableAPIResponse,
   type GroupSeasonRulesAPIResponse,
@@ -97,6 +98,27 @@ async function getGroupHistory(
     const { data } = await appBrazuerao.get(`/groups/${groupId}/history`)
     return data as GroupHistoryAPIResponse
   }, `${API_SOURCE}/groups/${groupId}/history`)
+}
+
+/**
+ * Medals and Hall of Fame of a group (closed seasons only)
+ */
+async function getGroupAchievements(
+  groupId: string
+): Promise<GroupAchievementsAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(`/groups/${groupId}/achievements`)
+
+    // Defensive: the HTTP client does not throw on 4xx/5xx.
+    if (
+      !data ||
+      !Array.isArray(data.awards) ||
+      !Array.isArray(data.hallOfFame)
+    ) {
+      throw new Error(data?.error ?? 'Falha ao carregar as conquistas.')
+    }
+    return data as GroupAchievementsAPIResponse
+  }, `${API_SOURCE}/groups/${groupId}/achievements`)
 }
 
 /**
@@ -397,6 +419,7 @@ export {
   getBetByUserId,
   getBrazilianLeague,
   getBrazilianLeagueByGloboEsporte,
+  getGroupAchievements,
   getGroupFinalStandings,
   getGroupHistory,
   getGroupScoringTable,

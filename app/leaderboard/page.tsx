@@ -55,6 +55,10 @@ const GroupConsensusSection = dynamic(
   () => import('@/components/leaderboard/GroupConsensusSection'),
   { ssr: false }
 )
+const HallOfFame = dynamic(
+  () => import('@/components/leaderboard/HallOfFame'),
+  { ssr: false }
+)
 const RecapShareButton = dynamic(
   () => import('@/components/leaderboard/RecapShareButton'),
   {
@@ -433,6 +437,11 @@ export default function LeaderboardPage() {
             selectedSeason={selectedSeason}
             onSelectSeason={onChangeSelectedSeason}
           />
+        )}
+
+        {/* Closed seasons only: nothing secret, shown whatever the deadline. */}
+        {selectedGroup && (
+          <HallOfFame key={selectedGroup} groupId={selectedGroup} />
         )}
 
         {showContent && columns.length > 0 && (
