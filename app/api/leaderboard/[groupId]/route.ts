@@ -1,6 +1,6 @@
 import { authOptions } from '@/lib/auth'
 import { areBetsRevealed, redactEntries } from '@/lib/bet-visibility'
-import { canViewGroup } from '@/lib/group-access'
+import { canViewGroup, isApprovedMember } from '@/lib/group-access'
 import { resolveSeasonYear } from '@/lib/season'
 import { getLeaderboard } from '@/repositories/brazuerao.repository'
 import { getServerSession } from 'next-auth'
@@ -26,15 +26,16 @@ export async function GET(
     const { searchParams } = new URL(request.url)
     const season = await resolveSeasonYear(searchParams.get('season'))
 
-    const [scores, revealed] = await Promise.all([
+    const [scores, revealed, viewerIsMember] = await Promise.all([
       getLeaderboard(groupId, season),
       areBetsRevealed(groupId, season),
+      isApprovedMember(groupId, session?.user?.id),
     ])
 
     // Bets stay secret until the lock: hiding them in the UI is not enough,
     // the API response itself must not carry other members' picks.
     return NextResponse.json(
-      redactEntries(scores, session?.user?.id, revealed),
+      redactEntries(scores, session?.user?.id, revealed, { viewerIsMember }),
       {
         headers: { 'Cache-Control': 'private, no-store' },
       }

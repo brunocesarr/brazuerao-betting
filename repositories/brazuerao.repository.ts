@@ -1,7 +1,9 @@
 import { predictionSchema } from '@/helpers/schemas'
+import { withLeaderboardCache } from '@/lib/leaderboard-cache'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeasonYear } from '@/lib/season'
 import { getStandings } from '@/lib/standings'
+import { ensureTeamAliases } from '@/lib/teams'
 import {
   getFrozenLeaderboard,
   getGroupSeasonRules,
@@ -44,6 +46,7 @@ import {
   type TeamPositionAPIResponse,
 } from '@/types/api'
 import { type SpecialBreakdown, type SpecialLine } from '@/types/domain'
+import { rankLeaderboard as rankByScore } from '@/utils/ranking.utils'
 
 type RuleScore = { ruleId: string; score: number; teams: string[] }
 
@@ -97,48 +100,9 @@ const getUserScore = async (
   }
 }
 
-const ruleScoreAt = (entry: ScoredEntry, index: number) =>
-  entry.score[index]?.score || 0
-
-/** Total first, then each rule in priority order, then name. */
-const compareEntries = (a: ScoredEntry, b: ScoredEntry) => {
-  if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore
-
-  for (let i = 0; i < Math.max(a.score.length, b.score.length); i++) {
-    const diff = ruleScoreAt(b, i) - ruleScoreAt(a, i)
-    if (diff !== 0) return diff
-  }
-
-  return a.username.localeCompare(b.username)
-}
-
-/** Truly tied: same total AND same score on every rule. */
-const isSameScore = (a: ScoredEntry, b: ScoredEntry) => {
-  if (a.totalScore !== b.totalScore) return false
-  for (let i = 0; i < Math.max(a.score.length, b.score.length); i++) {
-    if (ruleScoreAt(a, i) !== ruleScoreAt(b, i)) return false
-  }
-  return true
-}
-
-/**
- * Sorts and assigns positions using the SAME criteria as the tie-break, so a
- * user ahead on any rule never shares a position (competition ranking:
- * 1, 1, 3). The alphabetical fallback only orders the display.
- */
-export const rankLeaderboard = (entries: ScoredEntry[]): LeaderboardEntry[] => {
-  const sorted = [...entries].sort(compareEntries)
-  const ranked: LeaderboardEntry[] = []
-
-  sorted.forEach((entry, index) => {
-    const previous = ranked[index - 1]
-    const position =
-      previous && isSameScore(previous, entry) ? previous.position : index + 1
-    ranked.push({ ...entry, position })
-  })
-
-  return ranked
-}
+/** Re-exported: the ranking order lives in a pure util (also used client-side). */
+export const rankLeaderboard = (entries: ScoredEntry[]): LeaderboardEntry[] =>
+  rankByScore(entries)
 
 type StoredPick = SpecialPickInput & { userId: string; contests: number }
 
@@ -207,6 +171,7 @@ const computeLeaderboard = async (
   { includeSpecial = false }: { includeSpecial?: boolean } = {}
 ): Promise<LeaderboardEntry[]> => {
   try {
+    await ensureTeamAliases()
     const [groupBets, approvedMembers] = await Promise.all([
       getUserBetsByGroupId(groupId, season),
       prisma.userBetGroup.findMany({
@@ -279,11 +244,20 @@ const computeLeaderboard = async (
 
 /**
  * Group ranking for a season. Closed seasons return the frozen results;
- * open ones are computed live.
+ * open ones are computed live, reusing the cached ranking while neither
+ * the league table nor the group's data changed.
  */
 const getLeaderboard = async (groupId: string, season: number) => {
   const frozen = await getFrozenLeaderboard(groupId, season)
-  if (!frozen) return computeLeaderboard(groupId, season)
+  if (!frozen) {
+    // No table, no cache: compute as before (a group without bets still
+    // answers an empty ranking; with bets the table error surfaces).
+    const table = await getStandings(season).catch(() => null)
+    if (!table) return computeLeaderboard(groupId, season)
+    return withLeaderboardCache(groupId, season, table, () =>
+      computeLeaderboard(groupId, season, table)
+    )
+  }
 
   // Frozen rows already hold the extra points in `score`; the picks are
   // attached so the lines can show what each member chose.

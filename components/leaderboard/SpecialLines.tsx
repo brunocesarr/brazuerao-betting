@@ -246,8 +246,8 @@ export default function SpecialLines({
               </Button>
             ))}
 
-          {/* Admin: deny or keep */}
-          {audit?.viewer.canReview && (
+          {/* Admin: deny or keep (never on their own pick) */}
+          {audit?.viewer.canReview && !isOwn && (
             <div className="space-y-2 border-t border-white/10 pt-3">
               <p className="text-[11px] font-semibold tracking-wider text-gray-400 uppercase">
                 Decisão do administrador

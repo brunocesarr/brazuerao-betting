@@ -1,3 +1,4 @@
+import { adminActorOf, recordAdminAction } from '@/lib/admin-audit'
 import { rejectUnlessAdmin } from '@/lib/admin-auth'
 import { createRuleSchema } from '@/lib/rule-schemas'
 import {
@@ -46,6 +47,13 @@ export async function POST(request: NextRequest) {
   try {
     const { linkToAllGroups, ...input } = body.data
     const result = await createScoringRule(input, { linkToAllGroups })
+    await recordAdminAction({
+      actorId: await adminActorOf(),
+      action: 'RULE_CREATED',
+      targetId: result.rule.id,
+      targetName: input.description,
+      details: { ...input, linkToAllGroups: linkToAllGroups ?? false },
+    })
     return NextResponse.json(result, { status: 201 })
   } catch (error) {
     console.error('Erro ao criar regra:', error)

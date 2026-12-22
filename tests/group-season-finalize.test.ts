@@ -22,18 +22,21 @@ const mocks = vi.hoisted(() => {
     ensureGroupSeason: vi.fn(),
     setGroupSeasonDeadline: vi.fn(),
     findUnknownBetTeams: vi.fn(),
+    tableComplete: { value: true },
+    isGroupOwner: vi.fn(),
   }
 })
 
 vi.mock('@/lib/prisma', () => ({ prisma: mocks.prisma }))
 vi.mock('@/lib/group-roles', () => ({
   assertGroupManager: vi.fn().mockResolvedValue({}),
+  isGroupOwner: mocks.isGroupOwner,
 }))
 vi.mock('@/lib/season', () => ({
   getActiveSeason: vi.fn().mockResolvedValue({ year: 2026, status: 'LOCKED' }),
 }))
 vi.mock('@/lib/season-lifecycle', () => ({
-  isTableComplete: () => true,
+  isTableComplete: () => mocks.tableComplete.value,
   missingMatchesTolerance: () => 0,
 }))
 vi.mock('@/lib/standings', () => ({
@@ -54,7 +57,10 @@ vi.mock('@/lib/bet-team-guard', () => ({
   findUnknownBetTeams: mocks.findUnknownBetTeams,
 }))
 
-import { finalizeGroupSeason } from '@/lib/group-season-finalize'
+import {
+  finalizeGroupSeason,
+  GroupSeasonFinalizeError,
+} from '@/lib/group-season-finalize'
 
 const FUTURE = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
 const emptyAggregate = { _count: { _all: 0 }, _max: { updatedAt: null } }
@@ -72,6 +78,7 @@ describe('finalizeGroupSeason (#5)', () => {
     errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     mocks.state.deadlineAt = null
+    mocks.tableComplete.value = true
     mocks.prisma.groupSeason.findUnique.mockResolvedValue({ closedAt: null })
     mocks.prisma.bet.aggregate.mockResolvedValue(emptyAggregate)
     mocks.prisma.userBetGroup.aggregate.mockResolvedValue(emptyAggregate)
@@ -231,5 +238,30 @@ describe('finalizeGroupSeason (#5)', () => {
       expect(mocks.findUnknownBetTeams).not.toHaveBeenCalled()
       expect(mocks.computeLeaderboard).toHaveBeenCalled()
     })
+  })
+})
+
+describe('finalizeGroupSeason: early finalization', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    mocks.tableComplete.value = false
+    mocks.prisma.groupSeason.findUnique.mockResolvedValue({ closedAt: null })
+  })
+
+  it('asks to force while the league is still running', async () => {
+    await expect(finalizeGroupSeason('admin', 'g1')).rejects.toMatchObject({
+      code: 'TABLE_INCOMPLETE',
+    })
+  })
+
+  it('only the owner may force it', async () => {
+    mocks.isGroupOwner.mockResolvedValue(false)
+    const error = await finalizeGroupSeason('admin', 'g1', {
+      force: true,
+    }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(GroupSeasonFinalizeError)
+    expect(error).toMatchObject({ code: 'OWNER_ONLY' })
+    expect(mocks.setGroupSeasonDeadline).not.toHaveBeenCalled()
   })
 })

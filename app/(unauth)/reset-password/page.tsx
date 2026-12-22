@@ -23,6 +23,8 @@ function ResetPasswordForm() {
   const [success, setSuccess] = useState(false)
   const [validating, setValidating] = useState(true)
   const [tokenValid, setTokenValid] = useState(false)
+  /** The check was refused by the rate limiter (the link may be fine). */
+  const [checkBlocked, setCheckBlocked] = useState<string | null>(null)
 
   const {
     register,
@@ -52,6 +54,7 @@ function ResetPasswordForm() {
         })
 
         const result = await response.json()
+        if (response.status === 429) setCheckBlocked(result.message ?? null)
         setTokenValid(result.valid)
       } catch {
         setTokenValid(false)
@@ -114,12 +117,12 @@ function ResetPasswordForm() {
             </div>
 
             <h1 className="mb-4 text-2xl font-bold text-gray-900">
-              Link Inválido ou Expirado
+              {checkBlocked ? 'Muitas tentativas' : 'Link Inválido ou Expirado'}
             </h1>
 
             <p className="mb-6 text-gray-600">
-              Este link de recuperação de senha é inválido, já foi usado ou
-              expirou.
+              {checkBlocked ??
+                'Este link de recuperação de senha é inválido, já foi usado ou expirou.'}
             </p>
 
             <Link

@@ -63,7 +63,7 @@ const toError = (status: number, data: unknown) =>
   )
 
 /** Works whether the axios instance throws on 4xx/5xx or not. */
-async function call<T>(
+export async function call<T>(
   request: () => Promise<{ data: unknown; status: number }>
 ): Promise<T> {
   try {

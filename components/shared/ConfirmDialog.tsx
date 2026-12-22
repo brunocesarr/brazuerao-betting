@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button } from './Button'
 
 interface ConfirmDialogProps {
@@ -12,7 +12,11 @@ interface ConfirmDialogProps {
   onConfirm: () => void
   onCancel: () => void
   variant?: 'danger' | 'warning' | 'info'
+  /** The confirm button stays disabled until this text is typed. */
+  requireText?: string
 }
+
+const normalize = (value: string) => value.trim().toLocaleLowerCase('pt-BR')
 
 export default function ConfirmDialog({
   isOpen,
@@ -23,7 +27,13 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
   variant = 'info',
+  requireText,
 }: ConfirmDialogProps) {
+  const inputId = useId()
+  const [typed, setTyped] = useState('')
+  // The provider remounts this dialog (key) on every open: `typed` starts empty.
+  const canConfirm = !requireText || normalize(typed) === normalize(requireText)
+
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isOpen) onCancel()
@@ -125,6 +135,31 @@ export default function ConfirmDialog({
                   {title}
                 </h3>
                 <div className="mt-2 text-sm text-gray-500">{message}</div>
+                {requireText && (
+                  <div className="mt-3">
+                    <label
+                      htmlFor={inputId}
+                      className="block text-xs font-medium text-gray-700"
+                    >
+                      Para confirmar, digite{' '}
+                      <span className="font-semibold break-all text-gray-900">
+                        {requireText}
+                      </span>
+                    </label>
+                    <input
+                      id={inputId}
+                      type="text"
+                      autoComplete="off"
+                      autoFocus
+                      value={typed}
+                      onChange={(e) => setTyped(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && canConfirm) onConfirm()
+                      }}
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-red-500 focus:ring-2 focus:ring-red-500/30 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -136,6 +171,7 @@ export default function ConfirmDialog({
               type="button"
               variant={variant === 'danger' ? 'danger' : 'primary'}
               onClick={onConfirm}
+              disabled={!canConfirm}
             >
               {confirmText}
             </Button>

@@ -4,7 +4,12 @@
  */
 
 import { type RuleTypeEnum } from '@/constants/constants'
-import { type CurrentRequestBetGroup } from '@/types/domain'
+import {
+  type CurrentRequestBetGroup,
+  type LeaderboardEntry,
+} from '@/types/domain'
+import { type GroupAchievements } from '@/utils/achievements.utils'
+import { type SecondHalfStatus } from '@/utils/second-half.utils'
 
 // ============================================================================
 // SEASON MODELS
@@ -52,6 +57,85 @@ export interface GroupHistoryEntryAPIResponse {
   /** Everyone tied for last place: who pays. Older APIs omit it. */
   payers?: { userId: string; username: string; totalScore: number }[]
   me: { position: number; totalScore: number } | null
+}
+
+/** One entry of the admin log. */
+export interface AdminActionEntryAPIResponse {
+  id: string
+  /** See constants/admin-actions.constants.ts. */
+  action: string
+  actorName: string | null
+  targetName: string | null
+  season: number | null
+  details: unknown
+  createdAt: string
+}
+
+/** A row of the merged ranking: one bet, tagged with its group. */
+export type MergedLeaderboardEntry = LeaderboardEntry & { groupName: string }
+
+/** A group taking part in a merged ranking. */
+export interface MergedLeaderboardGroup {
+  groupId: string
+  name: string
+  participants: number
+  /** Bets visible to everyone (deadline passed or season closed). */
+  revealed: boolean
+  /** Ranking frozen for the season. */
+  closed: boolean
+}
+
+/** Temporary ranking joining several groups (nothing is stored). */
+export interface MergedLeaderboardAPIResponse {
+  season: number
+  /** Group whose rules re-scored every bet; null: each keeps its own points. */
+  rulesGroupId: string | null
+  /** Totals measured the same way (same scoring, or re-scored). */
+  comparable: boolean
+  /** Every group counts points the same way already. */
+  sameScoring: boolean
+  /** Re-scoring allowed: every group's bets are revealed. */
+  canRescore: boolean
+  groups: MergedLeaderboardGroup[]
+  entries: MergedLeaderboardEntry[]
+}
+
+/** One row of the second-half mini-bolão ranking. */
+export interface SecondHalfEntryAPIResponse {
+  userId: string
+  username: string
+  /** Empty for others until the mini-bolão deadline. */
+  predictions: string[]
+  totalScore: number
+  score: ScoreEntryAPIResponse[]
+  /** Shared on ties (1, 1, 3). */
+  position: number
+}
+
+/** A group's second-half mini-bolão in one season. */
+export interface SecondHalfOverviewAPIResponse {
+  groupId: string
+  groupName: string
+  season: number
+  status: SecondHalfStatus
+  deadlineAt: string | null
+  mainDeadlineAt: string | null
+  /** Everybody's bet is public (deadline passed). */
+  revealed: boolean
+  viewer: {
+    isMember: boolean
+    /** Member and the window is open. */
+    canBet: boolean
+    bet: string[] | null
+  }
+  ranking: SecondHalfEntryAPIResponse[]
+  /** False when the league table could not be read (ranking left empty). */
+  tableAvailable: boolean
+}
+
+/** Medals and Hall of Fame of a group (closed seasons only). */
+export type GroupAchievementsAPIResponse = GroupAchievements & {
+  groupId: string
 }
 
 export interface GroupHistoryAPIResponse {
@@ -166,6 +250,16 @@ export interface FinalStandingsAPIResponse {
   table: TeamPositionAPIResponse[]
 }
 
+/**
+ * The table a group's ranking is scored against: the final one once the
+ * group-season is closed, the live one while it is open.
+ */
+export interface GroupScoringTableAPIResponse {
+  year: number
+  closed: boolean
+  table: TeamPositionAPIResponse[]
+}
+
 /** A rule as a group scored it in one season (frozen snapshot). */
 export interface SeasonRuleAPIResponse {
   id: string
@@ -177,6 +271,8 @@ export interface SeasonRuleAPIResponse {
     rangeStart: number
     rangeEnd: number
   }[]
+  /** Its teams may also score in later rules (legacy frozen seasons). */
+  cumulative?: boolean
 }
 
 export interface GroupSeasonRulesAPIResponse {

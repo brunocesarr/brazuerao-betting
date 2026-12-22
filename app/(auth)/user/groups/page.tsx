@@ -47,6 +47,7 @@ function GroupManagementContent() {
     createNewGroup,
     updateGroupInfo,
     deleteGroup,
+    leaveGroup,
     joinGroup,
     isLoading: isLoadingAuth,
   } = useAuth()
@@ -141,14 +142,15 @@ function GroupManagementContent() {
       variant: 'info',
     })
 
-    if (!result) return
+    if (!result) return false
 
     const newGroup = await createNewGroup({
       ...groupData,
       rules,
     })
-    if (!newGroup) return
+    if (!newGroup) return false
     handleSelectGroup(newGroup)
+    return true
   }
 
   const handleUpdateGroupInfo = async (
@@ -166,23 +168,25 @@ function GroupManagementContent() {
       variant: 'info',
     })
 
-    if (!result) return
+    if (!result) return false
 
-    if (!selectedGroup) return
+    if (!selectedGroup) return false
     const groupId = selectedGroup.groupId
     const updatedGroup = await updateGroupInfo({
       ...groupData,
       groupId,
     })
-    if (!updatedGroup) return
+    if (!updatedGroup) return false
     setSelectedGroup(updatedGroup)
 
+    // The group itself is saved from here on: the modal may close even if
+    // the rules below fail (that error is toasted).
     // Empty list = rules could not be loaded in the modal: leave them.
-    if (ruleIds.length === 0) return
+    if (ruleIds.length === 0) return true
 
     try {
       const rulesResult = await updateGroupRules(groupId, ruleIds)
-      if (!rulesResult.changed) return
+      if (!rulesResult.changed) return true
 
       showToast({
         type: 'success',
@@ -200,15 +204,19 @@ function GroupManagementContent() {
             : 'Falha ao salvar as regras do grupo',
       })
     }
+    return true
   }
 
   const handleJoinRequest = async (groupId: string) => {
     await joinGroup(groupId)
   }
 
-  const handleDeleteGroup = async (groupId: string) => {
-    setSelectedGroup(null)
-    await deleteGroup(groupId)
+  const handleDeleteGroup = async (groupId: string, confirmName: string) => {
+    if (await deleteGroup(groupId, confirmName)) setSelectedGroup(null)
+  }
+
+  const handleLeaveGroup = async (groupId: string) => {
+    if (await leaveGroup(groupId)) setSelectedGroup(null)
   }
 
   /** Opens the management panel and brings it into view. */
@@ -262,6 +270,7 @@ function GroupManagementContent() {
         seasonYear={seasonYear}
         onCreateClick={() => setShowCreateModal(true)}
         onDeleteGroup={handleDeleteGroup}
+        onLeaveGroup={handleLeaveGroup}
         onSelectGroup={handleSelectGroup}
       />
     ) : availableGroups.length > 0 ? (

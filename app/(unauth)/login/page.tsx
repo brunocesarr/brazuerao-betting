@@ -8,6 +8,7 @@ import {
   INVALID_CREDENTIALS,
   TOO_MANY_ATTEMPTS,
 } from '@/constants/auth.constants'
+import { safeCallback } from '@/lib/safe-callback'
 import { ArrowRight, Loader2, Lock, Mail } from 'lucide-react'
 import { signIn } from 'next-auth/react'
 import Link from 'next/link'
@@ -15,27 +16,6 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useRef, useState } from 'react'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
-/**
- * Only same-origin paths are accepted as a post-login destination
- * (prevents open redirects through ?callbackUrl=).
- */
-function safeCallback(raw: string | null): string {
-  const fallback = '/user/profile'
-  if (!raw || typeof window === 'undefined') return fallback
-  try {
-    const url = new URL(raw, window.location.origin)
-    if (url.origin !== window.location.origin) return fallback
-    if (
-      url.pathname.startsWith('/login') ||
-      url.pathname.startsWith('/register')
-    )
-      return fallback
-    return `${url.pathname}${url.search}${url.hash}`
-  } catch {
-    return fallback
-  }
-}
 
 /** useSearchParams() must sit under a <Suspense> boundary. */
 export default function LoginPage() {
@@ -106,7 +86,9 @@ function LoginContent() {
         setPassword('')
         passwordRef.current?.focus()
       } else {
-        router.push(safeCallback(params.get('callbackUrl')))
+        router.push(
+          safeCallback(params.get('callbackUrl'), window.location.origin)
+        )
       }
     } catch (err) {
       console.error('Submit login error. Error:', err)

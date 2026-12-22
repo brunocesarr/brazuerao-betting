@@ -20,3 +20,15 @@ export const REGISTER_FAILED =
 /** Sign-up blocked by the rate limiter. */
 export const TOO_MANY_REGISTRATIONS =
   'Muitas tentativas de cadastro. Aguarde um pouco e tente novamente.'
+
+/** Password reset requests blocked by the rate limiter. */
+export const TOO_MANY_RESET_REQUESTS =
+  'Muitas solicitações de recuperação. Aguarde um pouco e tente novamente.'
+
+/** Password reset or reset-link checks blocked by the rate limiter. */
+export const TOO_MANY_RESET_ATTEMPTS =
+  'Muitas tentativas de redefinir a senha. Aguarde um pouco e tente novamente.'
+
+/** Same answer whether or not the email has an account. */
+export const RESET_REQUEST_ACCEPTED =
+  'Se o email existir, você receberá instruções para resetar sua senha.'

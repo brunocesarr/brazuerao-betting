@@ -744,6 +744,38 @@ async function repairDeadlines(report: CronReport, year: number) {
   }
 }
 
+/**
+ * Older seasons still LOCKED. The cron only handles the active season, and
+ * an OPEN season wins over a LOCKED one, so after a forced rollover the
+ * previous season would stay LOCKED forever, silently (its rankings then
+ * fail without a table). It is never closed automatically here: the live
+ * source already shows the new season. An admin closes it with the final
+ * standings; until then this alerts every day.
+ */
+async function alertOnStrandedSeasons(report: CronReport, activeYear: number) {
+  try {
+    const stranded = await prisma.season.findMany({
+      where: { status: 'LOCKED', year: { lt: activeYear } },
+      select: { year: true },
+      orderBy: { year: 'asc' },
+    })
+    for (const { year } of stranded) {
+      report.alerts.push({
+        level: 'error',
+        message:
+          `Season ${year} is still LOCKED while ${activeYear} is active, so ` +
+          `the cron will never close it. Close it manually with the final ` +
+          `standings: POST /api/admin/seasons/${year}/close.`,
+      })
+    }
+  } catch (error) {
+    report.alerts.push({
+      level: 'warning',
+      message: `Stranded season check failed: ${messageOf(error)}`,
+    })
+  }
+}
+
 async function runCronSteps(
   report: CronReport,
   now: Date,
@@ -754,6 +786,8 @@ async function runCronSteps(
   report.activeYear = active?.year ?? null
 
   if (!active) return
+
+  await alertOnStrandedSeasons(report, active.year)
 
   // A season closed earlier whose rollover did not complete: finish it.
   // Before Jan 1 the next season is created UPCOMING (not open for bets).

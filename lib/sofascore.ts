@@ -11,6 +11,8 @@ const USER_AGENT =
 
 async function fetchSofaScore<T>(endpoint: string): Promise<T> {
   const response = await fetch(`${URL_BASE_SOFASCORE}${endpoint}`, {
+    // Never hang a request on a slow third party.
+    signal: AbortSignal.timeout(10_000),
     headers: {
       Accept: 'application/json',
       'User-Agent': USER_AGENT,

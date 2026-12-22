@@ -2,6 +2,7 @@
 
 import { useHydrated } from '@/lib/hooks/useHydrated'
 import { getActiveSeason } from '@/services/brazuerao.service'
+import { loadTeamAliases } from '@/services/standings.service'
 import { type ActiveSeasonAPIResponse } from '@/types/api'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 
@@ -69,6 +70,9 @@ export function SeasonProvider({
 
   useEffect(() => {
     let active = true
+
+    // Team spellings edited by site admins (no deploy needed).
+    void loadTeamAliases()
 
     getActiveSeason()
       .then((fresh) => {

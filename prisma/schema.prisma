@@ -31,15 +31,21 @@ model User {
   // lists (/api/admin/*). Unrelated to group roles: ROOT inside a group
   // grants nothing outside that group.
   isSiteAdmin   Boolean        @default(false)
+  // Last password change: sessions issued before it are revoked
+  // (lib/session-revocation.ts).
+  passwordChangedAt DateTime?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt @default(now())
 
   bets          Bet[]
   specialPicks  BetSpecialPick[]
+  secondHalfBets SecondHalfBet[]
   specialPickContests BetSpecialPickContest[]
   userBetGroups UserBetGroup[]
   passwordResetTokens PasswordResetToken[]
   createdGroups BetGroup[]     @relation("GroupCreator")
+  pushSubscriptions PushSubscription[]
+  notificationStates NotificationState[]
 }
 
 model PasswordResetToken {
@@ -117,6 +123,8 @@ model BetGroup {
   scoringRuleBetGroups ScoringRuleBetGroup[]
   bets Bet[]
   specialPicks BetSpecialPick[]
+  secondHalfBets SecondHalfBet[]
+  leaderboardCaches LeaderboardCache[]
   groupSeasons GroupSeason[]
 
   @@index([createdById])
@@ -249,6 +257,11 @@ model GroupSeason {
   bonusPoints         Int?
   kamikazeMultiplier  Int     @default(3)
   kamikazePenalty     Int?
+  // Second-half mini-bolão (optional, per group and season): a new bet made
+  // mid-season, after the main deadline, with its own ranking. Bets close at
+  // `secondHalfDeadlineAt`; from then the settings are frozen too.
+  secondHalfEnabled    Boolean   @default(false)
+  secondHalfDeadlineAt DateTime?
   closedAt       DateTime?
   // Set when a group admin finalizes the group's season by hand, before the
   // league-wide close: the table the ranking was scored against, and who did
@@ -265,6 +278,25 @@ model GroupSeason {
 
   @@unique([groupId, year])
   @@index([year])
+}
+
+// A member's bet in a group's second-half mini-bolão (see GroupSeason). Kept
+// apart from Bet so the main bet and its NULLS NOT DISTINCT index stay
+// untouched. Scored like the main bet (same rules, standard only).
+model SecondHalfBet {
+  id          String   @id @default(cuid())
+  userId      String
+  groupId     String
+  season      Int
+  predictions Json // Array of team names, in predicted order
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group       BetGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, groupId, season])
+  @@index([groupId, season])
 }
 
 // Frozen final ranking of a group for one season, written when the season
@@ -308,4 +340,94 @@ model StandingsSnapshot {
   data      Json
   fetchedAt DateTime
   updatedAt DateTime @updatedAt @default(now())
+}
+
+/// A browser/device that accepted push notifications (Web Push).
+/// The endpoint identifies the device: subscribing again from the same
+/// browser with another account moves it to that account.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// What the daily notification job last saw for a user and topic, so each
+/// change is notified once. Keys: `rank:<groupId>:<year>` ({ position }),
+/// `deadline:<groupId>:<year>` ({ deadlineAt }),
+/// `kamikaze:<groupId>:<year>` ({ onTarget }).
+model NotificationState {
+  userId    String
+  key       String
+  value     Json
+  updatedAt DateTime @updatedAt @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
+}
+
+/// What admins did: group managers (member decisions, special-pick reviews,
+/// settings, rules, closing) and site admins (season close, rollover, team
+/// list, global rules). No foreign keys and names copied, so the history
+/// survives renames and deleted accounts. Written best-effort after the
+/// action succeeded (see lib/admin-audit.ts).
+model AdminAction {
+  id        String   @id @default(cuid())
+  /// null = done with ADMIN_SECRET (no user) or by the system.
+  actorId   String?
+  actorName String?
+  action    String
+  groupId   String?
+  season    Int?
+  /// The user, rule or pick the action was about.
+  targetId   String?
+  targetName String?
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([groupId, createdAt])
+  @@index([createdAt])
+}
+
+/// Live ranking of a group for a season, kept with the hash of everything it
+/// was computed from (league table, bets, members, extra picks, rules,
+/// names, deploy). A request whose hash matches reuses it; anything else
+/// recomputes and overwrites it (lib/leaderboard-cache.ts). Closed seasons
+/// use GroupSeasonResult instead.
+model LeaderboardCache {
+  groupId    String
+  season     Int
+  key        String
+  entries    Json
+  computedAt DateTime @default(now())
+
+  group      BetGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, season])
+}
+
+/// A club, with the spellings sources use for it. Bets still store team
+/// names: `aliases` fold alternative spellings into `name` when comparing
+/// (utils/team-name.utils.ts), on top of the built-in list. Site admins
+/// edit them on /admin/teams, no deploy needed. Never give two clubs the
+/// same alias.
+model Team {
+  id          String   @id @default(cuid())
+  /// Stable id for URLs and, later, for bets (e.g. "athletico-pr").
+  slug        String   @unique
+  /// Canonical name, as the league table (Globo Esporte) writes it.
+  name        String
+  sofascoreId Int?     @unique
+  aliases     String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
 }

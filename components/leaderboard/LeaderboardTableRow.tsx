@@ -257,7 +257,7 @@ function LeaderboardTableRowComponent({
           </span>
 
           {columns.length > 0 && (
-            <span className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <span className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none]! [&::-webkit-scrollbar]:hidden">
               {columns.map((rule) => (
                 <RuleChip key={rule.id} entry={entry} rule={rule} />
               ))}

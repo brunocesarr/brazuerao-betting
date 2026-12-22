@@ -1,3 +1,4 @@
+import { recordAdminAction } from '@/lib/admin-audit'
 import { authOptions } from '@/lib/auth'
 import { GroupForbiddenError } from '@/lib/group-roles'
 import { SeasonClosedError } from '@/lib/season'
@@ -22,6 +23,12 @@ export async function POST(
 
     const { groupId } = await params
     const group = await closeGroupBets(session.user.id, groupId)
+    await recordAdminAction({
+      actorId: session.user.id,
+      action: 'GROUP_BETS_CLOSED',
+      groupId,
+      details: { deadlineAt: group.deadlineAt },
+    })
 
     return NextResponse.json(group)
   } catch (error) {

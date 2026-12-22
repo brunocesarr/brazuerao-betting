@@ -6,6 +6,7 @@ import { ProfileForm } from '@/components/user/profile/ProfileForm'
 import ProfileGroups from '@/components/user/profile/ProfileGroups'
 import { ProfileHeader } from '@/components/user/profile/ProfileHeader'
 import { ProfileSkeleton } from '@/components/user/profile/ProfileSkeleton'
+import PushNotificationsCard from '@/components/user/profile/PushNotificationsCard'
 import { DefaultValues } from '@/constants/constants'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
@@ -22,7 +23,8 @@ import {
 import Link from 'next/link'
 
 export default function ProfilePage() {
-  const { user, userGroups, userBets, isLoading, updateProfile } = useAuth()
+  const { user, userGroups, userBets, isLoading, isSaving, updateProfile } =
+    useAuth()
   const { year: seasonYear, season } = useSeason()
   // Hooks must run before any early return below.
   const { isSiteAdmin } = useIsSiteAdmin(user?.id)
@@ -103,7 +105,7 @@ export default function ProfilePage() {
               <ProfileForm
                 user={user}
                 onSubmit={updateProfile}
-                isUpdating={isLoading}
+                isUpdating={isLoading || isSaving}
               />
             </section>
           </main>
@@ -116,6 +118,8 @@ export default function ProfilePage() {
               seasonYear={seasonYear}
               seasonStatus={season?.status}
             />
+
+            <PushNotificationsCard />
 
             <nav
               aria-label="Atalhos"

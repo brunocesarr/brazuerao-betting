@@ -1,15 +1,19 @@
 import { DefaultValues, RequestStatusEnum } from '@/constants/constants'
 import { LocalStorageKeysCache } from '@/constants/local-storage.constants'
-import { withAPIErrorHandling } from '@/lib/errors'
+import { isNotFoundError, withAPIErrorHandling } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
 import {
   type ActiveSeasonAPIResponse,
   type FinalStandingsAPIResponse,
+  type GroupAchievementsAPIResponse,
   type GroupHistoryAPIResponse,
+  type GroupScoringTableAPIResponse,
   type GroupSeasonRulesAPIResponse,
+  type MergedLeaderboardAPIResponse,
   type SeasonRuleAPIResponse,
   type SeasonSummaryAPIResponse,
+  type SecondHalfOverviewAPIResponse,
   type TeamPositionAPIResponse,
   type UserBetAPIResponse,
   type UserScoreAPIResponse,
@@ -74,11 +78,16 @@ async function getActiveSeason(): Promise<ActiveSeasonAPIResponse> {
  * Fetches every season the site has run (for season selectors)
  */
 async function getSeasons(): Promise<SeasonSummaryAPIResponse[]> {
-  return withAPIErrorHandling(async () => {
-    const { data } = await appBrazuerao.get('/seasons/list')
-    // An older API without this endpoint answers with something else.
-    return (data?.seasons ?? []) as SeasonSummaryAPIResponse[]
-  }, `${API_SOURCE}/seasons/list`)
+  try {
+    return await withAPIErrorHandling(async () => {
+      const { data } = await appBrazuerao.get('/seasons/list')
+      return (data?.seasons ?? []) as SeasonSummaryAPIResponse[]
+    }, `${API_SOURCE}/seasons/list`)
+  } catch (error) {
+    // An older API without this endpoint: no season list.
+    if (isNotFoundError(error)) return []
+    throw error
+  }
 }
 
 /**
@@ -91,6 +100,71 @@ async function getGroupHistory(
     const { data } = await appBrazuerao.get(`/groups/${groupId}/history`)
     return data as GroupHistoryAPIResponse
   }, `${API_SOURCE}/groups/${groupId}/history`)
+}
+
+/**
+ * A group's second-half mini-bolão: state, my bet and its ranking
+ */
+async function getSecondHalf(
+  groupId: string,
+  season: number
+): Promise<SecondHalfOverviewAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(`/groups/${groupId}/second-half`, {
+      params: { season },
+    })
+
+    // Defensive: the HTTP client does not throw on 4xx/5xx.
+    if (
+      !data ||
+      typeof data.status !== 'string' ||
+      !Array.isArray(data.ranking)
+    ) {
+      throw new Error(
+        data?.error ?? 'Falha ao carregar o mini-bolão do 2º turno.'
+      )
+    }
+    return data as SecondHalfOverviewAPIResponse
+  }, `${API_SOURCE}/groups/${groupId}/second-half`)
+}
+
+/**
+ * Saves my second-half bet in a group (active season, while open)
+ */
+async function saveSecondHalfBet(
+  groupId: string,
+  predictions: string[]
+): Promise<{ predictions: string[]; updatedAt: string }> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.put(`/groups/${groupId}/second-half`, {
+      predictions,
+    })
+    if (!data?.bet) {
+      throw new Error(data?.error ?? 'Falha ao salvar o palpite do 2º turno.')
+    }
+    return data.bet
+  }, `${API_SOURCE}/groups/${groupId}/second-half`)
+}
+
+/**
+ * Medals and Hall of Fame of a group (closed seasons only)
+ */
+async function getGroupAchievements(
+  groupId: string
+): Promise<GroupAchievementsAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(`/groups/${groupId}/achievements`)
+
+    // Defensive: the HTTP client does not throw on 4xx/5xx.
+    if (
+      !data ||
+      !Array.isArray(data.awards) ||
+      !Array.isArray(data.hallOfFame)
+    ) {
+      throw new Error(data?.error ?? 'Falha ao carregar as conquistas.')
+    }
+    return data as GroupAchievementsAPIResponse
+  }, `${API_SOURCE}/groups/${groupId}/achievements`)
 }
 
 /**
@@ -306,6 +380,24 @@ async function getLeaderboardGroups(season?: number): Promise<UserBetGroup[]> {
 }
 
 /**
+ * Temporary ranking joining several groups. `rules`: 'own' keeps each
+ * group's points; a group id re-scores every bet with that group's rules.
+ * Never cached: it is built on demand and nothing is stored.
+ */
+async function getMergedLeaderboard(
+  groupIds: string[],
+  season: number,
+  rules: string
+): Promise<MergedLeaderboardAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get('/leaderboard/merged', {
+      params: { groups: groupIds.join(','), season, rules },
+    })
+    return data
+  }, `${API_SOURCE}/leaderboard/merged`)
+}
+
+/**
  * Fetches current groups for leaderboard from the Brazuerão API
  */
 async function getScoreForLeaderboardGroup(
@@ -321,6 +413,27 @@ async function getScoreForLeaderboardGroup(
 }
 
 /**
+ * Table a group's ranking is scored against: final once closed, live while
+ * open. Never cached on the device: the live table changes every round.
+ */
+async function getGroupScoringTable(
+  groupId: string,
+  season: number
+): Promise<GroupScoringTableAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(`/leaderboard/${groupId}/table`, {
+      params: { season },
+    })
+
+    // Defensive: the HTTP client does not throw on 4xx/5xx.
+    if (!data || !Array.isArray(data.table)) {
+      throw new Error(data?.error ?? 'Falha ao carregar a tabela do grupo.')
+    }
+    return data as GroupScoringTableAPIResponse
+  }, `${API_SOURCE}/leaderboard/${groupId}/table`)
+}
+
+/**
  * Final table a group's season was scored against (closed seasons only)
  */
 async function getGroupFinalStandings(
@@ -333,7 +446,7 @@ async function getGroupFinalStandings(
       { params: { season } }
     )
 
-    // The client does not throw on 4xx/5xx: validate the body shape.
+    // Defensive: validate the body shape.
     if (!data || !Array.isArray(data.table)) {
       throw new Error(data?.error ?? 'Falha ao carregar a classificação final.')
     }
@@ -353,7 +466,7 @@ async function getLeaderboardGroupRules(
       params: { season },
     })
 
-    // The client does not throw on 4xx/5xx: validate the body shape.
+    // Defensive: validate the body shape.
     if (!data || !Array.isArray(data.rules)) {
       throw new Error(data?.error ?? 'Falha ao carregar as regras do grupo.')
     }
@@ -370,13 +483,18 @@ export {
   getBetByUserId,
   getBrazilianLeague,
   getBrazilianLeagueByGloboEsporte,
+  getGroupAchievements,
   getGroupFinalStandings,
   getGroupHistory,
+  getGroupScoringTable,
   getIndividualUserScore,
   getLeaderboardGroupRules,
   getLeaderboardGroups,
+  getMergedLeaderboard,
   getScoreForLeaderboardGroup,
   getSeasons,
+  getSecondHalf,
+  saveSecondHalfBet,
   saveUserBet,
   updateGroupIdForUserBet,
 }

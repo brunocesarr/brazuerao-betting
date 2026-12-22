@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
     betGroup: { create: vi.fn() },
     scoringRuleBetGroup: { create: vi.fn(), createMany: vi.fn() },
     userBetGroup: { create: vi.fn() },
+    scoringRule: { findMany: vi.fn() },
     $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
   }
   return { tx, prisma, ensureGroupSeason: vi.fn() }
@@ -30,7 +31,10 @@ vi.mock('@/repositories/group-season.repository', () => ({
   SpecialRulesLockedError: class SpecialRulesLockedError extends Error {},
 }))
 
-import { createNewBetGroup } from '@/repositories/user-bet-group.repository'
+import {
+  createNewBetGroup,
+  InvalidGroupRulesError,
+} from '@/repositories/user-bet-group.repository'
 
 const DEADLINE = new Date('2027-01-28T20:59:59.000Z')
 const create = () =>
@@ -67,6 +71,15 @@ describe('createNewBetGroup (#4)', () => {
       requestStatusId: 'st-approved',
     })
     mocks.ensureGroupSeason.mockResolvedValue({})
+    // r1 and r2 exist and are active; no default rule.
+    mocks.prisma.scoringRule.findMany.mockImplementation(
+      async ({ where }: { where: { id?: { in: string[] } } }) =>
+        where.id
+          ? where.id.in
+              .filter((id) => ['r1', 'r2'].includes(id))
+              .map((id) => ({ id }))
+          : []
+    )
   })
 
   it('writes group, rules, season and owner in one transaction', async () => {
@@ -115,5 +128,37 @@ describe('createNewBetGroup (#4)', () => {
     expect(mocks.prisma.betGroup.create).not.toHaveBeenCalled()
     expect(mocks.prisma.scoringRuleBetGroup.create).not.toHaveBeenCalled()
     expect(mocks.prisma.userBetGroup.create).not.toHaveBeenCalled()
+  })
+
+  it('always adds the default rules', async () => {
+    mocks.prisma.scoringRule.findMany.mockImplementation(
+      async ({ where }: { where: { id?: { in: string[] } } }) =>
+        where.id ? [{ id: 'r1' }] : [{ id: 'default' }]
+    )
+    await createNewBetGroup('u1', 'Bolão', undefined, true, DEADLINE, false, [
+      'r1',
+    ])
+    expect(mocks.tx.scoringRuleBetGroup.createMany).toHaveBeenCalledWith({
+      data: [
+        { ruleId: 'r1', groupId: 'g1' },
+        { ruleId: 'default', groupId: 'g1' },
+      ],
+    })
+  })
+
+  it('rejects unknown or inactive rules before writing anything', async () => {
+    await expect(
+      createNewBetGroup('u1', 'Bolão', undefined, true, DEADLINE, false, [
+        'r1',
+        'inactive',
+      ])
+    ).rejects.toBeInstanceOf(InvalidGroupRulesError)
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('rejects a group that would end up with no rules', async () => {
+    await expect(
+      createNewBetGroup('u1', 'Bolão', undefined, true, DEADLINE, false, [])
+    ).rejects.toBeInstanceOf(InvalidGroupRulesError)
   })
 })

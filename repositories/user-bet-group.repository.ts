@@ -5,6 +5,7 @@ import {
   assertGroupOwner,
   GroupForbiddenError,
   isGroupOwner,
+  isManagerRole,
   ownsGroup,
 } from '@/lib/group-roles'
 import { prisma } from '@/lib/prisma'
@@ -23,6 +24,13 @@ import {
   type SpecialRuleSettings,
 } from '@/repositories/group-season.repository'
 import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
+import {
+  checkSecondHalfDeadline,
+  checkSecondHalfSettings,
+  secondHalfSettingsChanged,
+  type SecondHalfSettings,
+  type SecondHalfSettingsIssue,
+} from '@/utils/second-half.utils'
 
 /** Thrown when a group's bets for the active season are already closed. */
 export class GroupBetsClosedError extends Error {
@@ -31,6 +39,59 @@ export class GroupBetsClosedError extends Error {
     this.name = 'GroupBetsClosedError'
   }
 }
+
+/** A change of the second-half mini-bolão settings that is not allowed. */
+export class SecondHalfSettingsError extends Error {
+  constructor(public readonly issue: SecondHalfSettingsIssue) {
+    super(`Invalid second-half settings: ${issue}`)
+    this.name = 'SecondHalfSettingsError'
+  }
+}
+
+/** GroupSeason columns -> second-half settings (off without an entry). */
+const secondHalfSettingsOf = (
+  groupSeason:
+    | { secondHalfEnabled: boolean; secondHalfDeadlineAt: Date | null }
+    | null
+    | undefined
+): SecondHalfSettings => ({
+  enabled: groupSeason?.secondHalfEnabled ?? false,
+  deadlineAt: groupSeason?.secondHalfDeadlineAt ?? null,
+})
+
+/** Second-half settings as the fields exposed on a group. */
+const secondHalfFieldsOf = (settings: SecondHalfSettings) => ({
+  secondHalfEnabled: settings.enabled,
+  secondHalfDeadlineAt: settings.deadlineAt,
+})
+
+/**
+ * Thrown when the deadline of a season whose bets are already revealed
+ * (deadline passed, or season closed) would change. Moving it forward
+ * would let members rewrite bets after seeing everybody else's.
+ */
+export class GroupDeadlineLockedError extends Error {
+  constructor(message = 'Group deadline is locked') {
+    super(message)
+    this.name = 'GroupDeadlineLockedError'
+  }
+}
+
+/** Thrown when a new group's rules are unknown or inactive. */
+export class InvalidGroupRulesError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'InvalidGroupRulesError'
+  }
+}
+
+const isUniqueViolation = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === 'P2002'
+
+/** Below this difference two deadlines are the same (form round-trips). */
+const DEADLINE_TOLERANCE_MS = 1000
 
 // MARK: - Groups
 /**
@@ -45,7 +106,8 @@ const withSeasonDeadlines = async <
 ): Promise<
   (T & {
     seasonClosedAt: Date | null
-  } & ReturnType<typeof specialFieldsOf>)[]
+  } & ReturnType<typeof specialFieldsOf> &
+    ReturnType<typeof secondHalfFieldsOf>)[]
 > => {
   if (groups.length === 0) return []
 
@@ -61,6 +123,8 @@ const withSeasonDeadlines = async <
       bonusPoints: true,
       kamikazeMultiplier: true,
       kamikazePenalty: true,
+      secondHalfEnabled: true,
+      secondHalfDeadlineAt: true,
     },
   })
   const byGroup = new Map(rows.map((row) => [row.groupId, row]))
@@ -72,6 +136,7 @@ const withSeasonDeadlines = async <
       deadlineAt: groupSeason?.deadlineAt ?? g.deadlineAt,
       seasonClosedAt: groupSeason?.closedAt ?? null,
       ...specialFieldsOf(specialSettingsOf(groupSeason)),
+      ...secondHalfFieldsOf(secondHalfSettingsOf(groupSeason)),
     }
   })
 }
@@ -116,6 +181,9 @@ export const getUserGroups = async (
     const userGroupRelations = await prisma.userBetGroup.findMany({
       where: {
         userId,
+        // A rejection is kept only to block the user; it is not a group of
+        // theirs.
+        requestStatus: { status: { not: 'REJECTED' } },
       },
       orderBy: {
         updatedAt: 'desc',
@@ -196,11 +264,12 @@ export const updateBetGroup = async (
   userId: string,
   groupId: string,
   name: string,
-  challenge: string | undefined,
+  challenge: string | null | undefined,
   isPrivate: boolean,
   deadlineAt: Date,
   allowPublicViewing: boolean,
-  special?: Partial<SpecialRuleSettings>
+  special?: Partial<SpecialRuleSettings>,
+  secondHalf?: Partial<SecondHalfSettings>
 ) => {
   try {
     // ADMIN or ROOT of this group; throws GroupForbiddenError otherwise.
@@ -208,63 +277,127 @@ export const updateBetGroup = async (
 
     const year = await getActiveSeasonYear()
 
-    const [updatedBetGroup, effectiveDeadline, seasonClosedAt, settings] =
-      await prisma.$transaction(async (tx) => {
-        const groupId = userGroupRelation.groupId
-        const current = await ensureGroupSeason(groupId, year, deadlineAt, tx)
+    const [
+      updatedBetGroup,
+      effectiveDeadline,
+      seasonClosedAt,
+      settings,
+      secondHalfSettings,
+    ] = await prisma.$transaction(async (tx) => {
+      const groupId = userGroupRelation.groupId
+      // Without a season entry the effective deadline is the legacy one
+      // (getGroupDeadline): the entry starts from it, never from the
+      // requested value, so the lock below judges the real deadline.
+      const legacy = await tx.betGroup.findUniqueOrThrow({
+        where: { id: groupId },
+        select: { deadlineAt: true },
+      })
+      const current = await ensureGroupSeason(
+        groupId,
+        year,
+        legacy.deadlineAt,
+        tx
+      )
 
-        // Extra rules are per season and only change until its deadline
-        // (judged on the deadline stored BEFORE this edit, so extending it
-        // in the same request cannot reopen a season already locked).
-        let groupSeasonSettings = specialSettingsOf(current)
-        if (special !== undefined) {
-          const wanted = { ...groupSeasonSettings, ...special }
-          const changed = (
-            Object.keys(wanted) as (keyof SpecialRuleSettings)[]
-          ).some((key) => wanted[key] !== groupSeasonSettings[key])
-          if (changed) {
-            if (
-              current.closedAt ||
-              current.deadlineAt.getTime() <= Date.now()
-            ) {
-              throw new SpecialRulesLockedError()
-            }
-            groupSeasonSettings = specialSettingsOf(
-              await tx.groupSeason.update({
-                where: { id: current.id },
-                data: specialColumnsOf(wanted),
-              })
-            )
+      // Extra rules are per season and only change until its deadline
+      // (judged on the deadline stored BEFORE this edit, so extending it
+      // in the same request cannot reopen a season already locked).
+      let groupSeasonSettings = specialSettingsOf(current)
+      if (special !== undefined) {
+        const wanted = { ...groupSeasonSettings, ...special }
+        const changed = (
+          Object.keys(wanted) as (keyof SpecialRuleSettings)[]
+        ).some((key) => wanted[key] !== groupSeasonSettings[key])
+        if (changed) {
+          if (current.closedAt || current.deadlineAt.getTime() <= Date.now()) {
+            throw new SpecialRulesLockedError()
           }
+          groupSeasonSettings = specialSettingsOf(
+            await tx.groupSeason.update({
+              where: { id: current.id },
+              data: specialColumnsOf(wanted),
+            })
+          )
         }
-        // A closed season's results are frozen, so its deadline is history:
-        // the other fields still save, the deadline is left as it was.
-        const deadlineOpen = current.closedAt === null
+      }
+      // Once the deadline has passed (or the season is closed) everybody's
+      // bets are visible, so the deadline is history: it can no longer
+      // move, otherwise members could rewrite bets after seeing the
+      // others'. The other fields still save; resending the same deadline
+      // (the edit form always sends it) is fine.
+      const deadlineLocked =
+        current.closedAt !== null || current.deadlineAt.getTime() <= Date.now()
+      const deadlineChanged =
+        Math.abs(deadlineAt.getTime() - current.deadlineAt.getTime()) >
+        DEADLINE_TOLERANCE_MS
+      if (deadlineLocked && deadlineChanged && current.closedAt === null) {
+        throw new GroupDeadlineLockedError()
+      }
 
-        // Single deadline write path: GroupSeason (source of truth) plus
-        // the legacy BetGroup mirror, in this same transaction.
-        const groupSeason = deadlineOpen
+      // Single deadline write path: GroupSeason (source of truth) plus
+      // the legacy BetGroup mirror, in this same transaction.
+      const updatedSeason =
+        !deadlineLocked && deadlineChanged
           ? await setGroupSeasonDeadline(groupId, year, deadlineAt, tx)
           : current
 
-        const group = await tx.betGroup.update({
-          where: { id: groupId },
+      // Second-half mini-bolão: configured AFTER the main deadline, so it
+      // has its own lock (its own deadline, or the season being frozen).
+      const secondHalfBefore = secondHalfSettingsOf(current)
+      const secondHalfWanted = { ...secondHalfBefore, ...secondHalf }
+      const now = new Date()
+      let groupSeason = updatedSeason
+      if (secondHalfSettingsChanged(secondHalfBefore, secondHalfWanted)) {
+        const issue = checkSecondHalfSettings(
+          {
+            ...secondHalfBefore,
+            mainDeadlineAt: updatedSeason.deadlineAt,
+            closedAt: current.closedAt,
+          },
+          secondHalfWanted,
+          year,
+          now
+        )
+        if (issue) throw new SecondHalfSettingsError(issue)
+        groupSeason = await tx.groupSeason.update({
+          where: { id: current.id },
           data: {
-            name,
-            challenge,
-            isPrivate,
-            allowPublicViewing,
-            updatedAt: new Date(),
+            secondHalfEnabled: secondHalfWanted.enabled,
+            secondHalfDeadlineAt: secondHalfWanted.deadlineAt,
           },
         })
+      } else if (secondHalfWanted.enabled && deadlineChanged) {
+        // The main deadline moved: the mini-bolão must still come after it.
+        const issue = checkSecondHalfDeadline(
+          secondHalfWanted.deadlineAt,
+          updatedSeason.deadlineAt,
+          year,
+          now
+        )
+        if (issue === 'DEADLINE_BEFORE_MAIN') {
+          throw new SecondHalfSettingsError(issue)
+        }
+      }
 
-        return [
-          group,
-          groupSeason.deadlineAt,
-          groupSeason.closedAt,
-          groupSeasonSettings,
-        ] as const
+      const group = await tx.betGroup.update({
+        where: { id: groupId },
+        data: {
+          name,
+          challenge,
+          isPrivate,
+          allowPublicViewing,
+          updatedAt: new Date(),
+        },
       })
+
+      return [
+        group,
+        groupSeason.deadlineAt,
+        groupSeason.closedAt,
+        groupSeasonSettings,
+        secondHalfSettingsOf(groupSeason),
+      ] as const
+    })
 
     return {
       groupId: updatedBetGroup.id,
@@ -274,6 +407,7 @@ export const updateBetGroup = async (
       deadlineAt: effectiveDeadline,
       allowPublicViewing: updatedBetGroup.allowPublicViewing,
       ...specialFieldsOf(settings),
+      ...secondHalfFieldsOf(secondHalfSettings),
       userId: userGroupRelation.userId,
       roleGroupId: userGroupRelation.roleGroupId,
       requestStatusId: userGroupRelation.requestStatusId,
@@ -288,8 +422,9 @@ export const updateBetGroup = async (
 
 /**
  * Closes the group's bets for the active season right now: its deadline
- * becomes `now`, which every bet write already checks. Reopening is done by
- * editing the group's deadline. Any ADMIN/ROOT of the group may do it.
+ * becomes `now`, which every bet write already checks. This is final: bets
+ * are revealed at the deadline, so it can no longer be moved (see
+ * updateBetGroup). Any ADMIN/ROOT of the group may do it.
  */
 export const closeGroupBets = async (
   userId: string,
@@ -428,7 +563,7 @@ export const setGroupAdmin = async (
 export const createNewBetGroup = async (
   userId: string,
   name: string,
-  challenge: string | undefined,
+  challenge: string | null | undefined,
   isPrivate: boolean,
   deadlineAt: Date,
   allowPublicViewing: boolean,
@@ -442,7 +577,30 @@ export const createNewBetGroup = async (
       prisma.requestStatus.findFirstOrThrow({ where: { status: 'APPROVED' } }),
       getActiveSeasonYear(),
     ])
-    const ruleIds = Array.from(new Set(rules))
+    // Same policy as setGroupRules: only active rules, and the default
+    // rules are always included (a group without rules scores nobody).
+    const requested = Array.from(new Set(rules))
+    const [validRules, defaultRules] = await Promise.all([
+      prisma.scoringRule.findMany({
+        where: { id: { in: requested }, isActive: true },
+        select: { id: true },
+      }),
+      prisma.scoringRule.findMany({
+        where: { isDefault: true, isActive: true },
+        select: { id: true },
+      }),
+    ])
+    if (validRules.length !== requested.length) {
+      throw new InvalidGroupRulesError(
+        'Uma ou mais regras não existem mais. Recarregue a página.'
+      )
+    }
+    const ruleIds = Array.from(
+      new Set([...validRules, ...defaultRules].map((rule) => rule.id))
+    )
+    if (ruleIds.length === 0) {
+      throw new InvalidGroupRulesError('Selecione pelo menos uma regra.')
+    }
 
     // All or nothing: a failure never leaves a group without its owner,
     // its rules or its season entry.
@@ -488,6 +646,7 @@ export const createNewBetGroup = async (
       deadlineAt: newGroup.deadlineAt,
       allowPublicViewing: newGroup.allowPublicViewing,
       ...specialFieldsOf(special),
+      ...secondHalfFieldsOf(secondHalfSettingsOf(null)),
       userId: userBetGroup.userId,
       roleGroupId: userBetGroup.roleGroupId,
       requestStatusId: userBetGroup.requestStatusId,
@@ -499,11 +658,43 @@ export const createNewBetGroup = async (
   }
 }
 
-export const deleteBetGroup = async (userId: string, groupId: string) => {
+/** Thrown when the typed confirmation does not match the group's name. */
+export class GroupNameMismatchError extends Error {
+  constructor() {
+    super('The confirmation does not match the group name')
+    this.name = 'GroupNameMismatchError'
+  }
+}
+
+/** Thrown when the owner leaves a group with nobody to hand it to. */
+export class NoSuccessorError extends Error {
+  constructor() {
+    super('No other approved member to take the group over')
+    this.name = 'NoSuccessorError'
+  }
+}
+
+const sameName = (a: string, b: string) =>
+  a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR')
+
+/**
+ * Deletes the group with every season's bets and history (cascade). Only
+ * the owner, and only after typing the group's name: it used to happen
+ * on a plain "leave" click.
+ */
+export const deleteBetGroup = async (
+  userId: string,
+  groupId: string,
+  confirmName: string
+) => {
   try {
-    // Only the group's owner may delete it (cascades bets and history);
-    // other admins can only leave.
     await assertGroupOwner(userId, groupId)
+
+    const group = await prisma.betGroup.findUniqueOrThrow({
+      where: { id: groupId },
+      select: { name: true },
+    })
+    if (!sameName(group.name, confirmName)) throw new GroupNameMismatchError()
 
     await prisma.betGroup.delete({
       where: {
@@ -514,6 +705,52 @@ export const deleteBetGroup = async (userId: string, groupId: string) => {
     console.error('Delete group error:', error)
     throw error
   }
+}
+
+/**
+ * The user leaves the group. The owner hands it over first: to the oldest
+ * other approved admin, else the oldest approved member, who becomes
+ * ADMIN and owner. With nobody to hand it to, the owner must delete it.
+ */
+export const leaveBetGroup = async (userId: string, groupId: string) => {
+  if (!(await isGroupOwner(userId, groupId))) {
+    return unfollowBetGroup(userId, groupId)
+  }
+
+  const adminRole = await prisma.roleGroup.findFirstOrThrow({
+    where: { name: 'ADMIN' },
+  })
+
+  return prisma.$transaction(async (tx) => {
+    const candidates = await tx.userBetGroup.findMany({
+      where: {
+        groupId,
+        userId: { not: userId },
+        requestStatus: { status: 'APPROVED' },
+      },
+      include: { roleGroup: { select: { name: true } } },
+      orderBy: { createdAt: 'asc' },
+    })
+    const successor =
+      candidates.find((member) => isManagerRole(member.roleGroup.name)) ??
+      candidates[0]
+    if (!successor) throw new NoSuccessorError()
+
+    if (!isManagerRole(successor.roleGroup.name)) {
+      await tx.userBetGroup.update({
+        where: { groupId_userId: { groupId, userId: successor.userId } },
+        data: { roleGroupId: adminRole.id },
+      })
+    }
+    await tx.betGroup.update({
+      where: { id: groupId },
+      data: { createdById: successor.userId },
+    })
+    await tx.userBetGroup.delete({
+      where: { groupId_userId: { groupId, userId } },
+    })
+    return { newOwnerId: successor.userId }
+  })
 }
 
 export const joinBetGroup = async (userId: string, groupId: string) => {
@@ -532,14 +769,36 @@ export const joinBetGroup = async (userId: string, groupId: string) => {
       }),
     ])
 
-    const userBetGroup = await prisma.userBetGroup.create({
-      data: {
-        groupId: group.id,
-        userId,
-        requestStatusId: pendingRequestStatus.id,
-        roleGroupId: userRole.id,
-      },
+    // Someone an administrator rejected cannot ask again (until an admin
+    // unblocks them).
+    const existing = await prisma.userBetGroup.findUnique({
+      where: { groupId_userId: { groupId: group.id, userId } },
+      include: { requestStatus: true },
     })
+    if (existing?.requestStatus.status === 'REJECTED') {
+      throw new MembershipRejectedError()
+    }
+
+    // A double click sends two requests: the second one finds the row the
+    // first created (unique groupId+userId) and returns it instead of a 500.
+    const createJoinRequest = async () => {
+      try {
+        return await prisma.userBetGroup.create({
+          data: {
+            groupId: group.id,
+            userId,
+            requestStatusId: pendingRequestStatus.id,
+            roleGroupId: userRole.id,
+          },
+        })
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error
+        return prisma.userBetGroup.findUniqueOrThrow({
+          where: { groupId_userId: { groupId: group.id, userId } },
+        })
+      }
+    }
+    const userBetGroup = existing ?? (await createJoinRequest())
 
     return {
       groupId: group.id,
@@ -558,14 +817,17 @@ export const joinBetGroup = async (userId: string, groupId: string) => {
   }
 }
 
+/**
+ * The user leaves the group. A rejection is kept (deleting it would let
+ * them ask again or come back through the invite link).
+ */
 export const unfollowBetGroup = async (userId: string, groupId: string) => {
   try {
-    await prisma.userBetGroup.delete({
+    await prisma.userBetGroup.deleteMany({
       where: {
-        groupId_userId: {
-          userId,
-          groupId,
-        },
+        userId,
+        groupId,
+        requestStatus: { status: { not: 'REJECTED' } },
       },
     })
   } catch (error) {
@@ -582,6 +844,14 @@ export class InviteNotFoundError extends Error {
   constructor() {
     super('Invite not found')
     this.name = 'InviteNotFoundError'
+  }
+}
+
+/** An administrator rejected (or removed) this user from the group. */
+export class MembershipRejectedError extends Error {
+  constructor() {
+    super('Membership was rejected by an administrator')
+    this.name = 'MembershipRejectedError'
   }
 }
 
@@ -679,14 +949,19 @@ export const joinByInviteCode = async (userId: string, code: string) => {
   }
 
   if (!existing) {
-    await prisma.userBetGroup.create({
-      data: {
-        groupId: group.id,
-        userId,
-        requestStatusId: approved.id,
-        roleGroupId: userRole.id,
-      },
-    })
+    try {
+      await prisma.userBetGroup.create({
+        data: {
+          groupId: group.id,
+          userId,
+          requestStatusId: approved.id,
+          roleGroupId: userRole.id,
+        },
+      })
+    } catch (error) {
+      // Double click: the other request already joined.
+      if (!isUniqueViolation(error)) throw error
+    }
   } else if (existing.requestStatus.status === 'PENDING') {
     await prisma.userBetGroup.update({
       where: { groupId_userId: { groupId: group.id, userId } },

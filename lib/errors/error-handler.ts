@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import axios from 'axios'
 import {
   APIError,
   AuthenticationError,
@@ -12,6 +13,7 @@ import {
   ServerError,
   ValidationError,
 } from './api-error'
+import { handleAxiosError } from './axios-error-handler'
 import { parseErrorResponse, parseFieldErrors } from './response-parser'
 
 // ============================================================================
@@ -118,6 +120,11 @@ export async function withAPIErrorHandling<T>(
     // Re-throw if already handled
     if (error instanceof APIError) {
       throw error
+    }
+
+    // HTTP errors from axios: typed error with the server's message.
+    if (axios.isAxiosError(error)) {
+      handleAxiosError(error, source)
     }
 
     // Handle unexpected errors

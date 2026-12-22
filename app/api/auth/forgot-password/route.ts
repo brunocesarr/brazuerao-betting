@@ -1,13 +1,56 @@
+import {
+  RESET_REQUEST_ACCEPTED,
+  TOO_MANY_RESET_REQUESTS,
+} from '@/constants/auth.constants'
+import { consumeRateLimit, getClientIp, RATE_LIMITS } from '@/lib/rate-limit'
 import { forgotPasswordSchema } from '@/lib/validations/auth.schema'
 import { sendPasswordResetEmail } from '@/services/email.service'
 import { createPasswordResetToken } from '@/services/password-reset.service'
-import { type NextRequest, NextResponse } from 'next/server'
+import { after, type NextRequest, NextResponse } from 'next/server'
+
+/**
+ * Creates the token and sends the email. Runs after the response, so the
+ * response time is the same whether or not the email has an account.
+ */
+async function sendResetLink(email: string) {
+  try {
+    const byEmail = await consumeRateLimit(
+      'forgot-password:email',
+      email,
+      RATE_LIMITS.forgotPasswordPerEmail
+    )
+    if (!byEmail.allowed) {
+      console.warn('[forgot-password] rate limited by email')
+      return
+    }
+
+    const result = await createPasswordResetToken(email)
+    if (result.success && result.token) {
+      await sendPasswordResetEmail(result.email!, result.name!, result.token)
+    }
+  } catch (error) {
+    console.error('[forgot-password] failed to send reset link:', error)
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json()
+    const byIp = await consumeRateLimit(
+      'forgot-password:ip',
+      getClientIp(request.headers),
+      RATE_LIMITS.forgotPasswordPerIp
+    )
+    if (!byIp.allowed) {
+      return NextResponse.json(
+        { error: TOO_MANY_RESET_REQUESTS },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(byIp.retryAfterSeconds) },
+        }
+      )
+    }
 
-    // Validate input
+    const body = await request.json().catch(() => null)
     const validation = forgotPasswordSchema.safeParse(body)
 
     if (!validation.success) {
@@ -21,21 +64,12 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { email } = validation.data
+    after(() => sendResetLink(validation.data.email))
 
-    // Create reset token
-    const result = await createPasswordResetToken(email)
-
-    if (result.success && result.token) {
-      // Send email
-      await sendPasswordResetEmail(result.email!, result.name!, result.token)
-    }
-
-    // Always return success (security - don't reveal if email exists)
+    // Always the same answer: never reveals whether the email exists.
     return NextResponse.json({
       success: true,
-      message:
-        'Se o email existir, você receberá instruções para resetar sua senha.',
+      message: RESET_REQUEST_ACCEPTED,
     })
   } catch (error) {
     console.error('[API] Forgot password error:', error)

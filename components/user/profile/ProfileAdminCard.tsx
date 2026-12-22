@@ -1,6 +1,7 @@
 import {
   BookOpenCheck,
   ChevronRight,
+  Shield,
   ShieldCheck,
   type LucideIcon,
 } from 'lucide-react'
@@ -20,6 +21,12 @@ const ADMIN_TOOLS: AdminTool[] = [
     label: 'Catálogo de regras',
     description: 'Criar, editar e excluir regras sem afetar apostas feitas.',
     icon: BookOpenCheck,
+  },
+  {
+    href: '/admin/teams',
+    label: 'Times e apelidos',
+    description: 'Cadastrar as grafias de cada time, sem precisar de deploy.',
+    icon: Shield,
   },
 ]
 

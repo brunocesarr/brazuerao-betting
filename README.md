@@ -18,8 +18,16 @@ tabela real e congelado quando a temporada termina.
 - App instalável (PWA, `app/manifest.ts`) que abre direto em `/betting`
 - Convite por link (`/join/<código>`) com botão de WhatsApp e prévia (Open Graph); o link aprova a entrada na hora, quem foi recusado por um admin continua barrado
 - Comparar duas apostas lado a lado (posições iguais, distância média, maiores diferenças), só depois que as apostas fecham
+- Palpite médio do grupo, depois que as apostas fecham: mapa de calor (quantos puseram cada time em cada posição), onde você foi "do contra" e o palpite mais ousado que acertou
+- Simulador "e se…?": rearranje a tabela real (arrastar, setas ou posição) e veja como o ranking do grupo ficaria; roda no navegador com o mesmo cálculo da API (sem bônus/kamikaze) e nada é salvo
+- Conquistas e Hall da Fama por grupo: medalhas por temporada (Campeão, Nostradamus, Kamikaze certeiro, Coração certeiro, Mira laser, Coveiro, Lanterna) e títulos/pódios acumulados ao longo dos anos, calculados dos resultados congelados (`/api/groups/<id>/achievements`)
+- Mini-bolão do 2º turno (opcional, por grupo e temporada): o admin liga na edição do grupo e escolhe um prazo depois do prazo principal; cada membro faz um novo palpite da tabela final, com ranking próprio (pontuação padrão do grupo, sem bônus/kamikaze), sem mexer no ranking principal. Palpites ficam secretos até o prazo do mini-bolão (`/api/groups/<id>/second-half`)
+- Grupos juntos (`/leaderboard/merged`): o usuário escolhe de 2 a 10 grupos que pode ver e recebe um ranking único, temporário (só na URL, nada é salvo). Cada aposta vira uma linha com o nome do grupo. Por padrão cada uma mantém os pontos do próprio grupo; depois do prazo de todos, dá para recontar todas com as regras de um dos grupos. Os palpites ainda secretos continuam escondidos (`/api/leaderboard/merged`)
+- Histórico de ações dos administradores (`AdminAction`): quem aprovou, recusou ou removeu membros, negou ou manteve uma aposta extra, mudou configurações (com o antes e depois) ou regras, encerrou ou finalizou o bolão, e, no site, quem fechou a temporada (com `force`/`allowUnknownTeams`), virou a temporada, mudou a lista de times, as regras globais e os times. Os admins do grupo veem o histórico no painel do grupo; os do site, em `/api/admin/actions`
+- Times e apelidos editáveis pelos administradores do site em `/admin/teams`, sem deploy (veja [Nomes de times](#nomes-de-times))
 - Resumo da temporada em imagem (`/api/groups/<id>/recap`) com pódio, melhor e pior palpite
 - Login por e-mail e senha, rate limit gravado no Postgres e redefinição de senha por e-mail
+- Notificações push (opcional, ativadas no perfil): prazo fechando em menos de 24h, subida no ranking e Kamikaze fora da posição escolhida
 
 ## Stack
 
@@ -28,7 +36,7 @@ NextAuth v4 (JWT) · Tailwind v4 · Radix UI · @dnd-kit · zod · Vitest · Ver
 
 ## Rodando localmente
 
-Pré-requisitos: **Node 22** e **Docker**.
+Pré-requisitos: **Node 26** (versão fixada no `.nvmrc` e em `engines`; com nvm, rode `nvm use`) e **Docker**.
 
 ```
 bash
@@ -44,19 +52,20 @@ npm run dev                   # http://localhost:3000
 
 ## Scripts
 
-| Script                    | O que faz                                                                 |
-| ------------------------- | ------------------------------------------------------------------------- |
-| `dev` / `build` / `start` | Ciclo padrão do Next (`build` roda `prisma generate` antes)               |
-| `lint` / `lint:fix`       | ESLint                                                                    |
-| `format` / `format:fix`   | Prettier                                                                  |
-| `typecheck`               | `tsc --noEmit`                                                            |
-| `test` / `test:watch`     | Vitest                                                                    |
-| `migrate:dev`             | Cria e aplica migrações no ambiente local                                 |
-| `migrate:deploy`          | Aplica migrações e roda `db:check` (usar em produção)                     |
-| `db:check`                | Verifica regras de integridade que o Prisma não expressa (falha ou avisa) |
-| `seed`                    | `prisma db seed`                                                          |
-| `import:history`          | Importa temporadas antigas de planilha                                    |
-| `fix:season`              | Corrige uma temporada aberta antes da hora                                |
+| Script                    | O que faz                                                                                    |
+| ------------------------- | -------------------------------------------------------------------------------------------- |
+| `dev` / `build` / `start` | Ciclo padrão do Next (`build` roda `prisma generate` antes)                                  |
+| `lint` / `lint:fix`       | ESLint                                                                                       |
+| `format` / `format:fix`   | Prettier                                                                                     |
+| `typecheck`               | `tsc --noEmit`                                                                               |
+| `test` / `test:watch`     | Vitest                                                                                       |
+| `migrate:dev`             | Cria e aplica migrações no ambiente local                                                    |
+| `migrate:deploy`          | Aplica migrações e roda `db:check` (usar em produção)                                        |
+| `db:check`                | Verifica regras de integridade que o Prisma não expressa (falha ou avisa)                    |
+| `seed`                    | `prisma db seed`                                                                             |
+| `import:history`          | Importa temporadas antigas de planilha                                                       |
+| `fix:season`              | Corrige uma temporada aberta antes da hora                                                   |
+| `teams:seed`              | Preenche a tabela `Team` com os times das temporadas e a lista embutida (`-- --apply` grava) |
 
 ## Arquitetura
 
@@ -111,6 +120,16 @@ Cada grupo escolhe suas regras. Os tipos são:
 - As faixas não podem se sobrepor e são ajustadas ao tamanho da tabela.
 - Cada temporada guarda uma cópia das regras (`rulesSnapshot`). Mudar as regras depois
   não altera temporadas encerradas.
+- **Cache do ranking ao vivo** (`LeaderboardCache`, `lib/leaderboard-cache.ts`): cada
+  grupo e temporada guarda o ranking com um hash da tabela do campeonato e de tudo de que
+  ele depende (apostas, membros, apostas extras e contestações, regras, nomes e a versão
+  do deploy). Enquanto nada disso muda, a resposta reaproveita o ranking guardado. Se o
+  cache falhar, o ranking é calculado normalmente. Fechamento e finalização nunca usam o
+  cache.
+- **Fechamento sem execução dupla:** o fechamento da temporada trava a linha da temporada
+  (`FOR UPDATE`) numa transação `Serializable` e confere o status; rodar duas vezes (cron e
+  manual juntos) devolve `already-closed`. A finalização de um grupo faz o mesmo com a
+  linha do grupo.
 
 ## Nomes de times
 
@@ -118,10 +137,20 @@ Os palpites são gravados pelo **nome** do time. As comparações usam
 `normalizeTeamName` (`utils/team-name.utils.ts`), que ignora acento, caixa, espaços e
 pontuação e resolve **apelidos** (ex.: `Red Bull Bragantino` → `Bragantino`).
 
-**Se uma fonte renomear um time**, acrescente o apelido em `RAW_TEAM_ALIASES`.
-Nunca mapeie dois clubes diferentes para o mesmo nome. O `npm run db:check` avisa
-quando há apostas com times fora da lista da temporada, e o fechamento da temporada
-se recusa a congelar enquanto houver.
+Os apelidos vêm de dois lugares:
+
+- **Tabela `Team`** (`id`, `slug`, `name`, `sofascoreId`, `aliases[]`), editada pelos
+  administradores do site em `/admin/teams`. Vale na hora, sem deploy: o servidor relê a
+  tabela a cada minuto (e na hora, antes da trava do fechamento) e o navegador busca
+  `/api/teams/aliases` ao abrir o site.
+- **`RAW_TEAM_ALIASES`** no código, que continua como base. Um apelido da tabela tem
+  prioridade sobre ele.
+
+**Se uma fonte renomear um time**, cadastre o apelido em `/admin/teams`. A tela recusa um
+apelido que já seja de outro clube. O `npm run db:check` avisa quando há apostas com
+times fora da lista da temporada, e o fechamento da temporada se recusa a congelar
+enquanto houver: cadastrar o apelido destrava. Para começar, `npm run teams:seed` mostra
+o que seria importado e `npm run teams:seed -- --apply` grava.
 
 ## Fonte de dados
 
@@ -139,6 +168,28 @@ se recusa a congelar enquanto houver.
 Google Chat ou Mattermost). Alertas repetitivos (ex.: raspagem quebrada) têm limite de
 **1 por hora por chave em todas as instâncias**, com o contador na tabela `RateLimit`
 (`lib/alert-throttle.ts`). Se o banco cair, o limite volta a ser por instância.
+
+## Notificações push
+
+Web Push com a biblioteca `web-push` e o service worker (`public/sw.js`). Para ligar,
+gere as chaves com `npx web-push generate-vapid-keys` e configure:
+
+- `VAPID_PUBLIC_KEY` e `VAPID_PRIVATE_KEY`: o par gerado (a pública é entregue ao
+  navegador em `GET /api/user/push`, em tempo de execução).
+- `VAPID_SUBJECT`: contato para os serviços de push, `mailto:...` ou uma URL https.
+
+Sem as três, as notificações ficam desligadas e o perfil avisa. Cada usuário ativa
+por aparelho no perfil; sair da conta desativa o aparelho. O envio roda no cron diário
+(`lib/notifications.ts`), depois do ciclo da temporada:
+
+- **Prazo**: o prazo do grupo fecha nas próximas 24h (uma vez por prazo).
+- **Ranking**: o participante subiu desde a execução anterior (só depois do prazo).
+- **Kamikaze**: o time escolhido saiu da posição apostada.
+
+O estado visto em cada execução fica em `NotificationState`, então cada mudança é
+avisada uma vez e a primeira execução só registra o ponto de partida. Endpoints de
+inscrição só são aceitos dos serviços de push dos navegadores (evita SSRF). No iPhone,
+o push só funciona com o app adicionado à Tela de Início (iOS 16.4+).
 
 ## Deploy (Vercel)
 
@@ -198,13 +249,10 @@ Além dos dois pontos do início, confira:
 1. **Rotas de admin:** um fechamento manual com `force` continua funcionando (só registra um aviso no log). Para bloquear também nesse caso, passe `allowUnknownTeams: false` na rota.
 2. **Apelidos novos:** "Athletico", "Clube do Remo", "Ceará SC" e os outros acrescentados são prováveis, não confirmados. Confira com o `npm run db:check`.
 
-## O que ficou de fora: ID fixo para os times
+## ID fixo para os times (em etapas)
 
-Plano sugerido, em etapas que não quebram nada:
-
-1. Criar um modelo `Team` (`id`, `slug`, `displayName`) e uma tabela `TeamAlias` com os apelidos.
-2. Acrescentar um campo `predictionIds` em `Bet`, gravando nos dois campos durante a transição, e preencher as apostas antigas com `normalizeTeamName`.
-3. Mudar a pontuação para comparar IDs.
-4. Remover `predictions` e passar `RAW_TEAM_ALIASES` para o banco.
-
-Se quiser, preparo esse plano em migrações e código.
+1. **Feito:** modelo `Team` com os apelidos no banco, editáveis em `/admin/teams`; a
+   trava do fechamento e a pontuação já usam esses apelidos. Os palpites continuam
+   guardando nomes.
+2. **Próximo PR:** gravar os palpites por `Team.id` (`Bet`, `GroupSeasonResult`, apostas
+   extras e 2º turno), com script de migração e de volta, e comparar IDs na pontuação.

@@ -1,3 +1,4 @@
+import { recordAdminAction } from '@/lib/admin-audit'
 import { authOptions } from '@/lib/auth'
 import { specialPickErrorResponse } from '@/lib/special-pick-http'
 import { reviewSpecialPick } from '@/repositories/special-pick.repository'
@@ -36,6 +37,23 @@ export async function POST(
       body.data.action,
       body.data.note
     )
+    await recordAdminAction({
+      actorId: session.user.id,
+      action:
+        body.data.action === 'DENY'
+          ? 'SPECIAL_PICK_DENIED'
+          : 'SPECIAL_PICK_KEPT',
+      groupId: pick.groupId,
+      season: pick.season,
+      targetUserId: pick.userId,
+      details: {
+        pickId,
+        kind: pick.kind,
+        team: pick.team,
+        position: pick.position,
+        note: body.data.note ?? null,
+      },
+    })
     return NextResponse.json({ pick })
   } catch (error) {
     console.error('Erro ao revisar aposta extra:', error)

@@ -27,6 +27,8 @@ interface SortableTableRowProps {
   onPickPosition: (pred: TeamPrediction) => void
   /** Positions gained (+) or lost (-) compared to the saved bet; null hides it. */
   delta?: number | null
+  /** What `delta` compares against, for its tooltip. */
+  deltaReference?: string
   /** Tap-to-swap mode: the row is a big tap target instead of a drag item. */
   swapMode?: boolean
   /** This team was tapped first and waits for its swap partner. */
@@ -47,6 +49,7 @@ function SortableTableRow({
   moveTeam,
   onPickPosition,
   delta = null,
+  deltaReference = 'a última aposta salva',
   swapMode = false,
   isSwapSource = false,
   swapSourceName = null,
@@ -87,8 +90,8 @@ function SortableTableRow({
         )}
         title={
           delta > 0
-            ? `Subiu ${delta} posição(ões) desde a última aposta salva`
-            : `Desceu ${Math.abs(delta)} posição(ões) desde a última aposta salva`
+            ? `Subiu ${delta} posição(ões) em relação a ${deltaReference}`
+            : `Desceu ${Math.abs(delta)} posição(ões) em relação a ${deltaReference}`
         }
       >
         {delta > 0 ? (

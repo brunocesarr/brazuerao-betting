@@ -27,6 +27,7 @@ import {
   Lightbulb,
   Loader2,
   Lock,
+  Repeat2,
   Sparkles,
   Trophy,
   X,
@@ -50,6 +51,9 @@ interface GroupFormData {
   bonusPoints: number | null
   kamikazeMultiplier: number
   kamikazePenalty: number | null
+  /** Second-half mini-bolão (edit only). */
+  secondHalfEnabled: boolean
+  secondHalfDeadlineAt: Date | null
   selectedRules: string[]
 }
 
@@ -63,6 +67,8 @@ interface CreateEditGroupModalProps {
   /**
    * `rules` holds the selected rule ids. In edit mode an empty list means
    * "rules could not be loaded, leave them as they are".
+   * Resolve `false` when nothing was saved (cancelled or failed): the
+   * modal then stays open with what was typed.
    */
   onSubmit: (
     group: Omit<
@@ -70,7 +76,7 @@ interface CreateEditGroupModalProps {
       'groupId' | 'userId' | 'roleGroupId' | 'requestStatusId'
     >,
     rules: string[]
-  ) => void
+  ) => Promise<boolean> | boolean
 }
 
 const NAME_MAX = 100
@@ -192,6 +198,10 @@ export default function CreateEditGroupModal({
         bonusPoints: existingGroup.bonusPoints ?? null,
         kamikazeMultiplier: existingGroup.kamikazeMultiplier ?? 3,
         kamikazePenalty: existingGroup.kamikazePenalty ?? null,
+        secondHalfEnabled: existingGroup.secondHalfEnabled ?? false,
+        secondHalfDeadlineAt: existingGroup.secondHalfDeadlineAt
+          ? new Date(existingGroup.secondHalfDeadlineAt)
+          : null,
         selectedRules: ruleSettings?.ruleIds ?? defaultRules,
       }
     }
@@ -207,11 +217,34 @@ export default function CreateEditGroupModal({
       bonusPoints: null,
       kamikazeMultiplier: 3,
       kamikazePenalty: null,
+      secondHalfEnabled: false,
+      secondHalfDeadlineAt: null,
       selectedRules: defaultRules,
     }
   }, [isEditMode, existingGroup, defaultRules, ruleSettings])
 
   const [formData, setFormData] = useState<GroupFormData>(initialFormData)
+
+  /**
+   * The mini-bolão is set up after the main deadline, so it has its own
+   * lock: its saved deadline (then its bets are revealed) or the season
+   * being frozen.
+   */
+  const savedSecondHalfDeadline = existingGroup?.secondHalfDeadlineAt
+    ? new Date(existingGroup.secondHalfDeadlineAt)
+    : null
+  const secondHalfLocked =
+    isEditMode &&
+    !!existingGroup &&
+    (!!existingGroup.seasonClosedAt ||
+      (!!existingGroup.secondHalfEnabled &&
+        !!savedSecondHalfDeadline &&
+        savedSecondHalfDeadline.getTime() <= Date.now()))
+  const secondHalfDirty =
+    formData.secondHalfEnabled !==
+      (existingGroup?.secondHalfEnabled ?? false) ||
+    formData.secondHalfDeadlineAt?.getTime() !==
+      savedSecondHalfDeadline?.getTime()
 
   /** Last minute of the season year, local time. */
   const maxDeadline = useMemo(
@@ -288,13 +321,32 @@ export default function CreateEditGroupModal({
       newErrors.deadlineAt = 'Data de encerramento deve ser no futuro'
     }
 
+    // Checked only while it can still change (the server checks it too).
+    if (
+      isEditMode &&
+      formData.secondHalfEnabled &&
+      !secondHalfLocked &&
+      secondHalfDirty
+    ) {
+      const deadline = formData.secondHalfDeadlineAt
+      if (!deadline) {
+        newErrors.secondHalfDeadlineAt = 'Escolha o prazo do mini-bolão'
+      } else if (deadline <= new Date()) {
+        newErrors.secondHalfDeadlineAt =
+          'O prazo do mini-bolão deve ser no futuro'
+      } else if (deadline <= formData.deadlineAt) {
+        newErrors.secondHalfDeadlineAt =
+          'O prazo do mini-bolão deve ser depois do prazo das apostas'
+      }
+    }
+
     if (formData.challenge && formData.challenge.length > CHALLENGE_MAX) {
       newErrors.challenge = `Desafio deve ter no máximo ${CHALLENGE_MAX} caracteres`
     }
 
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
-  }, [formData, mode])
+  }, [formData, mode, isEditMode, secondHalfLocked, secondHalfDirty])
 
   const handleClose = useCallback(() => {
     setErrors({})
@@ -316,7 +368,7 @@ export default function CreateEditGroupModal({
   const isRuleChecked = (rule: RuleBet) =>
     rule.isDefault || formData.selectedRules.includes(rule.id)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (isSubmitting) return
 
@@ -339,6 +391,13 @@ export default function CreateEditGroupModal({
       bonusPoints: formData.bonusPoints,
       kamikazeMultiplier: formData.kamikazeMultiplier,
       kamikazePenalty: formData.kamikazePenalty,
+      // Edit only: a new group configures it after creation.
+      ...(isEditMode
+        ? {
+            secondHalfEnabled: formData.secondHalfEnabled,
+            secondHalfDeadlineAt: formData.secondHalfDeadlineAt,
+          }
+        : {}),
     }
 
     // Defaults are always on; in edit mode skip rules if they never loaded.
@@ -348,8 +407,13 @@ export default function CreateEditGroupModal({
     const rulesToSend =
       isEditMode && (!ruleSettings || rulesFailed) ? [] : selected
 
-    onSubmit(groupData, rulesToSend)
-    handleClose()
+    try {
+      // Closes only once the server confirmed; on failure the form keeps
+      // what was typed (the error is shown by the caller).
+      if (await onSubmit(groupData, rulesToSend)) handleClose()
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const setPrivacy = (isPrivate: boolean) => {
@@ -407,6 +471,8 @@ export default function CreateEditGroupModal({
     !!existingGroup &&
     (!!existingGroup.seasonClosedAt ||
       new Date(existingGroup.deadlineAt).getTime() <= Date.now())
+  /** Bets are revealed at the deadline, so it can no longer move. */
+  const deadlineLocked = extrasLocked
   const rulesChanged =
     isEditMode &&
     !!ruleSettings &&
@@ -570,7 +636,9 @@ export default function CreateEditGroupModal({
                         {formatDeadline(formData.deadlineAt)}
                       </p>
                       <p className="text-xs text-gray-400">
-                        Depois disso, ninguém envia ou edita apostas.
+                        {deadlineLocked
+                          ? 'O prazo já passou e as apostas foram reveladas: ele não pode mais ser alterado.'
+                          : 'Depois disso, ninguém envia ou edita apostas.'}
                       </p>
                     </div>
                   </div>
@@ -578,6 +646,7 @@ export default function CreateEditGroupModal({
                     value={formData.deadlineAt}
                     onChange={(date) => updateField('deadlineAt', date)}
                     placeholder="Prazo das apostas"
+                    disabled={deadlineLocked}
                     minDate={
                       mode === 'create'
                         ? new Date()
@@ -867,6 +936,68 @@ export default function CreateEditGroupModal({
                   />
                 </div>
               </ExtraRuleSwitch>
+              {isEditMode && (
+                <ExtraRuleSwitch
+                  id="second-half"
+                  icon={Repeat2}
+                  title="Mini-bolão do 2º turno"
+                  description="Uma segunda chance para quem ficou para trás: depois do prazo principal, cada um faz um novo palpite da tabela final, com ranking próprio. Usa a pontuação padrão do grupo e não muda o ranking principal."
+                  checked={formData.secondHalfEnabled}
+                  disabled={secondHalfLocked}
+                  onChange={(checked) => {
+                    updateField('secondHalfEnabled', checked)
+                    if (checked && !formData.secondHalfDeadlineAt) {
+                      updateField(
+                        'secondHalfDeadlineAt',
+                        defaultSecondHalfDeadline(
+                          formData.deadlineAt,
+                          seasonYear,
+                          maxDeadline
+                        )
+                      )
+                    }
+                  }}
+                >
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-3">
+                      <CalendarClock className="text-primary-300 h-5 w-5 shrink-0" />
+                      <div>
+                        <p className="text-sm font-semibold text-white">
+                          {formData.secondHalfDeadlineAt
+                            ? formatDeadline(formData.secondHalfDeadlineAt)
+                            : 'Sem prazo'}
+                        </p>
+                        <p className="text-xs text-gray-400">
+                          {secondHalfLocked
+                            ? 'O prazo do mini-bolão já passou: ele não pode mais ser alterado.'
+                            : 'Prazo dos palpites do 2º turno. Deve ser depois do prazo principal.'}
+                        </p>
+                      </div>
+                    </div>
+                    <DatePickerButton
+                      value={
+                        formData.secondHalfDeadlineAt ?? formData.deadlineAt
+                      }
+                      onChange={(date) =>
+                        updateField('secondHalfDeadlineAt', date)
+                      }
+                      placeholder="Prazo do mini-bolão"
+                      disabled={secondHalfLocked}
+                      minDate={
+                        new Date(
+                          Math.max(Date.now(), formData.deadlineAt.getTime())
+                        )
+                      }
+                      maxDate={maxDeadline}
+                    />
+                  </div>
+                  {errors.secondHalfDeadlineAt && (
+                    <p role="alert" className="mt-2 text-xs text-red-300">
+                      {errors.secondHalfDeadlineAt}
+                    </p>
+                  )}
+                </ExtraRuleSwitch>
+              )}
               <p className="text-xs text-gray-400">
                 {extrasLocked
                   ? 'O prazo desta temporada já passou: as regras extras só podem mudar na próxima temporada.'
@@ -957,6 +1088,26 @@ function FormSection({
       {children}
     </section>
   )
+}
+
+/**
+ * First suggestion for the mini-bolão deadline: end of July (around the
+ * turn of the Brasileirão), or a week from the later of now and the main
+ * deadline, within the season year.
+ */
+function defaultSecondHalfDeadline(
+  mainDeadline: Date,
+  seasonYear: number,
+  maxDeadline: Date
+): Date {
+  const earliest = Math.max(Date.now(), mainDeadline.getTime())
+  const midSeason = new Date(seasonYear, 6, 31, 23, 59, 0, 0)
+  if (midSeason.getTime() > earliest) return midSeason
+
+  const nextWeek = new Date(earliest)
+  nextWeek.setDate(nextWeek.getDate() + 7)
+  nextWeek.setHours(23, 59, 0, 0)
+  return nextWeek.getTime() <= maxDeadline.getTime() ? nextWeek : maxDeadline
 }
 
 function ExtraRuleSwitch({

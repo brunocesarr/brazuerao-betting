@@ -4,12 +4,15 @@ import {
   getGroupSeasonStatus,
   STATUS_TONE_CLASSES,
 } from '@/components/user/groups/group-status'
+import GroupAdminLog from '@/components/user/groups/GroupAdminLog'
 import GroupRulesPreview from '@/components/user/groups/GroupRulesPreview'
 import { DefaultValues, RequestStatusEnum } from '@/constants/constants'
 import { useAuth } from '@/lib/contexts/AuthContext'
 import { useConfirmDialog } from '@/lib/contexts/DialogContext'
 import { useSeason } from '@/lib/contexts/SeasonContext'
+import { useToast } from '@/lib/contexts/ToastContext'
 import { cn } from '@/lib/utils'
+import { unblockGroupMember } from '@/services/user.service'
 import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
 import {
   Check,
@@ -22,8 +25,10 @@ import {
   ShieldPlus,
   Trash2,
   Trophy,
+  Unlock,
   UserPlus,
   Users,
+  UserX,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
@@ -41,14 +46,15 @@ interface MyGroupRequestTableProps {
       'groupId' | 'userId' | 'roleGroupId' | 'requestStatusId'
     >,
     rules: string[]
-  ) => void
+  ) => Promise<boolean> | boolean
   /** Receives the updated group after its bets are closed or finalized. */
   onGroupChange?: (group: UserBetGroup) => void
   /** Closes the management panel. */
   onClose?: () => void
 }
 
-type MemberActionType = 'approve' | 'reject' | 'remove' | 'toggle-admin'
+type MemberActionType =
+  'approve' | 'reject' | 'remove' | 'toggle-admin' | 'unblock'
 
 /** Action currently running, and on which member. */
 interface PendingAction {
@@ -119,6 +125,7 @@ export default function MyGroupRequestTable({
   onClose,
 }: MyGroupRequestTableProps) {
   const { confirm } = useConfirmDialog()
+  const { showToast } = useToast()
   const {
     getCurrentRequests,
     handleCurrentRequest,
@@ -210,7 +217,7 @@ export default function MyGroupRequestTable({
   const handleReject = async (request: CurrentRequestBetGroup) => {
     const rejected = await confirm({
       title: 'Rejeitar Solicitação',
-      message: `Tem certeza que deseja rejeitar a solicitação de ${request.username}?`,
+      message: `Tem certeza que deseja rejeitar a solicitação de ${request.username}? Ele ficará bloqueado e não poderá pedir de novo nem usar o link de convite (você pode desbloquear depois).`,
       confirmText: 'Rejeitar',
       cancelText: 'Cancelar',
       variant: 'danger',
@@ -232,7 +239,7 @@ export default function MyGroupRequestTable({
   const handleRemove = async (request: CurrentRequestBetGroup) => {
     const removed = await confirm({
       title: 'Remover Participante',
-      message: `Tem certeza que deseja remover o participante ${request.username}?`,
+      message: `Tem certeza que deseja remover o participante ${request.username}? A aposta dele neste grupo será apagada e ele ficará bloqueado (você pode desbloquear depois).`,
       confirmText: 'Confirmar',
       cancelText: 'Cancelar',
       variant: 'danger',
@@ -249,6 +256,35 @@ export default function MyGroupRequestTable({
     await runMemberAction(request, 'remove', () =>
       handleCurrentRequest(request.userId, request.groupId, rejectStatusId)
     )
+  }
+
+  const handleUnblock = async (request: CurrentRequestBetGroup) => {
+    const confirmed = await confirm({
+      title: 'Desbloquear',
+      message: `${request.username} poderá pedir para entrar de novo ou usar o link de convite. Deseja continuar?`,
+      confirmText: 'Desbloquear',
+      cancelText: 'Cancelar',
+      variant: 'info',
+    })
+    if (!confirmed) return
+
+    await runMemberAction(request, 'unblock', async () => {
+      try {
+        await unblockGroupMember(request.groupId, request.userId)
+        showToast({
+          type: 'success',
+          message: `${request.username} foi desbloqueado.`,
+        })
+      } catch (error) {
+        showToast({
+          type: 'error',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Não foi possível desbloquear',
+        })
+      }
+    })
   }
 
   const handleToggleAdmin = async (request: CurrentRequestBetGroup) => {
@@ -274,7 +310,7 @@ export default function MyGroupRequestTable({
   const handleCloseBets = async () => {
     const confirmed = await confirm({
       title: 'Encerrar Apostas',
-      message: `Encerrar agora as apostas da temporada ${seasonYear} no grupo ${userBetGroup.name}? Ninguém mais poderá criar ou alterar apostas. Para reabrir, edite o prazo do grupo.`,
+      message: `Encerrar agora as apostas da temporada ${seasonYear} no grupo ${userBetGroup.name}? Ninguém mais poderá criar ou alterar apostas, e as apostas de todos ficam visíveis. Não é possível reabrir depois.`,
       confirmText: 'Encerrar',
       cancelText: 'Cancelar',
       variant: 'danger',
@@ -310,6 +346,14 @@ export default function MyGroupRequestTable({
 
       if (result && !result.ok && result.code === 'TABLE_INCOMPLETE') {
         setIsFinalizing(false)
+        // Finalizing before the league ends is the owner's call only.
+        if (!viewerIsOwner) {
+          showToast({
+            type: 'info',
+            message: `${result.error} Só o criador do grupo pode finalizar antes do fim do campeonato.`,
+          })
+          return
+        }
         const forceIt = await confirm({
           title: 'Brasileirão ainda em andamento',
           message: `${result.error} Se finalizar agora, o ranking final do grupo será calculado com a tabela atual e não mudará com os próximos jogos. Finalizar mesmo assim?`,
@@ -352,6 +396,9 @@ export default function MyGroupRequestTable({
   const isRequestPending = (request: CurrentRequestBetGroup) =>
     request.requestStatusId === DefaultValues.pendingRequestStatus?.id
 
+  const isRequestRejected = (request: CurrentRequestBetGroup) =>
+    request.requestStatusDescription === RequestStatusEnum.rejected
+
   const isManager = (request: CurrentRequestBetGroup) =>
     MANAGER_ROLES.includes((request.role ?? '').toUpperCase())
 
@@ -364,9 +411,14 @@ export default function MyGroupRequestTable({
   const isRowBusy = (request: CurrentRequestBetGroup) =>
     pendingAction?.userId === request.userId
 
-  /** Admins remove regular members; the owner can also remove admins. */
+  /**
+   * Admins remove regular members; the owner can also remove admins. Not
+   * after the deadline until the season is finalized: it would drop the
+   * member's bet from the ranking (the server refuses it too).
+   */
   const canRemove = (request: CurrentRequestBetGroup) =>
     isRequestApproved(request) &&
+    !rankingLocked &&
     !isViewer(request) &&
     !request.isCreator &&
     (viewerIsOwner || !isManager(request))
@@ -438,7 +490,10 @@ export default function MyGroupRequestTable({
   const byName = (a: CurrentRequestBetGroup, b: CurrentRequestBetGroup) =>
     (a.username || '').localeCompare(b.username || '')
   const pendingRequests = requests.filter(isRequestPending).sort(byName)
-  const members = requests.filter((r) => !isRequestPending(r)).sort(byName)
+  const members = requests
+    .filter((r) => !isRequestPending(r) && !isRequestRejected(r))
+    .sort(byName)
+  const blocked = requests.filter(isRequestRejected).sort(byName)
   const approvedCount = requests.filter(isRequestApproved).length
   const adminCount = requests.filter(
     (r) => isRequestApproved(r) && (isManager(r) || r.isCreator)
@@ -453,6 +508,8 @@ export default function MyGroupRequestTable({
   const isSeasonActive =
     season?.status === 'OPEN' || season?.status === 'LOCKED'
   const isFinalized = seasonClosedAt !== null || season?.status === 'FINISHED'
+  /** Bets revealed and ranking not frozen yet: members cannot be removed. */
+  const rankingLocked = isDeadlinePassed && seasonClosedAt === null
   const canFinalize = isSeasonActive && !isFinalized
   const canCloseBets = isSeasonActive && !isFinalized && !isDeadlinePassed
   const isBusy = pendingAction !== null || isClosingBets || isFinalizing
@@ -549,6 +606,22 @@ export default function MyGroupRequestTable({
               )}
             </button>
           </>
+        ) : isRequestRejected(request) ? (
+          <button
+            type="button"
+            className={cn(btnGhost, 'flex-1 sm:flex-none')}
+            onClick={() => handleUnblock(request)}
+            disabled={isBusy}
+          >
+            {isRunning(request, 'unblock') ? (
+              <InProgress label="Desbloqueando..." />
+            ) : (
+              <>
+                <Unlock className="h-4 w-4" />
+                Desbloquear
+              </>
+            )}
+          </button>
         ) : (
           <>
             {canToggleAdmin(request) && (
@@ -788,15 +861,33 @@ export default function MyGroupRequestTable({
                 Participantes
               </h3>
               <p className="mb-3 text-xs text-gray-500">
-                Aceite, rejeite ou remova participantes.
+                {rankingLocked
+                  ? 'O prazo já passou: ninguém pode ser removido até o bolão ser finalizado.'
+                  : 'Quem for removido fica bloqueado e não volta pelo link de convite.'}
                 {viewerIsOwner &&
                   ' Como criador, você também pode promover administradores.'}
               </p>
               <ul className="space-y-2">{members.map(renderMember)}</ul>
             </div>
           )}
+
+          {blocked.length > 0 && (
+            <div>
+              <h3 className="mb-1 flex items-center gap-2 text-sm font-bold text-white">
+                <UserX className="h-4 w-4 text-red-300" />
+                Bloqueados
+              </h3>
+              <p className="mb-3 text-xs text-gray-500">
+                Rejeitados ou removidos: não podem pedir para entrar nem usar o
+                link de convite até serem desbloqueados.
+              </p>
+              <ul className="space-y-2">{blocked.map(renderMember)}</ul>
+            </div>
+          )}
         </div>
       )}
+
+      <GroupAdminLog groupId={userBetGroup.groupId} />
     </div>
   )
 }

@@ -9,6 +9,11 @@ import {
   RATE_LIMITS,
   resetRateLimit,
 } from '@/lib/rate-limit'
+import {
+  checkSession,
+  type SessionToken,
+  startSession,
+} from '@/lib/session-revocation'
 import { getUserById } from '@/repositories/brazuerao.repository'
 import { compare, hash } from 'bcryptjs'
 import { randomUUID } from 'crypto'
@@ -67,8 +72,25 @@ export const authOptions: NextAuthOptions = {
         const password = credentials?.password
         if (!email || !password) throw new Error(INVALID_CREDENTIALS)
 
-        // 2) Attempts on one email, from any IP (slows distributed guessing).
-        //    Applies the same way to existing and unknown emails.
+        // 2) Attempts on one email from this IP: the tight brute-force
+        //    limit. Keyed by email AND IP, so someone else typing wrong
+        //    passwords cannot lock the real owner out of their account.
+        const emailFromIp = `${email}|${ip}`
+        const byEmailAndIp = await consumeRateLimit(
+          'login:email-ip',
+          emailFromIp,
+          RATE_LIMITS.loginPerEmailAndIp
+        )
+        if (!byEmailAndIp.allowed) {
+          console.warn('[auth] login rate limited by email and IP', {
+            retryAfterSeconds: byEmailAndIp.retryAfterSeconds,
+          })
+          throw new Error(TOO_MANY_ATTEMPTS)
+        }
+
+        // 3) Attempts on one email from any IP: a looser cap against
+        //    distributed guessing. Applies the same way to existing and
+        //    unknown emails.
         const byEmail = await consumeRateLimit(
           'login:email',
           email,
@@ -95,8 +117,11 @@ export const authOptions: NextAuthOptions = {
 
         if (!user || !isPasswordValid) throw new Error(INVALID_CREDENTIALS)
 
-        // A successful login clears the email counter.
-        await resetRateLimit('login:email', email)
+        // A successful login clears the email counters.
+        await Promise.all([
+          resetRateLimit('login:email-ip', emailFromIp),
+          resetRateLimit('login:email', email),
+        ])
 
         return {
           id: user.id,
@@ -113,12 +138,24 @@ export const authOptions: NextAuthOptions = {
         token.id = dbUser.id
         token.email = dbUser.email
         token.name = dbUser.name
+        return startSession(token)
       }
 
-      return token
+      // Ends sessions opened before a password change (or of a deleted
+      // account). Throttled: one read every few minutes per session.
+      return checkSession(token, (id) =>
+        prisma.user.findUnique({
+          where: { id },
+          select: { passwordChangedAt: true },
+        })
+      )
     },
 
     async session({ session, token }) {
+      // An empty object is "no session" for getServerSession and
+      // useSession: APIs answer 401 and the client signs out.
+      if ((token as SessionToken).revoked) return {} as typeof session
+
       if (token && session.user) {
         session.user.id = token.id as string
         session.user.email = token.email as string

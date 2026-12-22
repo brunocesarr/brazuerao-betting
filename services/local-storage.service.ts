@@ -1,4 +1,12 @@
-import CryptoJS, { AES } from 'crypto-js'
+/**
+ * Client-side cache in localStorage, with expiration.
+ *
+ * Only public, non-personal data is stored here (standings, rules, group
+ * roles, request statuses). It used to be "encrypted" with crypto-js, but the
+ * key shipped to the browser (NEXT_PUBLIC_*), so it protected nothing and cost
+ * a dependency. Values are now plain JSON; old encrypted entries fail to parse
+ * and are discarded on first read, then fetched again.
+ */
 
 // ============================================================================
 // TYPES
@@ -10,7 +18,6 @@ interface StoredValue<T> {
 }
 
 interface LocalStorageConfig {
-  encryptionKey: string
   defaultTTL: number // Time to live in seconds
 }
 
@@ -19,7 +26,6 @@ interface LocalStorageConfig {
 // ============================================================================
 
 const CONFIG: LocalStorageConfig = {
-  encryptionKey: process.env.NEXT_PUBLIC_STORAGE_KEY || 'sw',
   defaultTTL: 2 * 60 * 60, // 2 hours
 }
 
@@ -28,18 +34,20 @@ const CONFIG: LocalStorageConfig = {
 // ============================================================================
 
 /**
- * Encrypt data
+ * Parses a stored entry. Anything that is not a `{ value, date }` object
+ * (including entries left by the old encrypted format) is rejected.
  */
-function encrypt(data: string, key: string): string {
-  return AES.encrypt(data, key).toString()
-}
-
-/**
- * Decrypt data
- */
-function decrypt(encryptedData: string, key: string): string {
-  const bytes = AES.decrypt(encryptedData, key)
-  return bytes.toString(CryptoJS.enc.Utf8)
+function parseStored<T>(raw: string): StoredValue<T> {
+  const parsed: unknown = JSON.parse(raw)
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('date' in parsed) ||
+    !('value' in parsed)
+  ) {
+    throw new Error('Unexpected stored value format')
+  }
+  return parsed as StoredValue<T>
 }
 
 /**
@@ -61,7 +69,7 @@ function isExpired(storedDate: string, ttlSeconds: number): boolean {
 // ============================================================================
 
 /**
- * Get item from localStorage with decryption and expiration check
+ * Get item from localStorage with expiration check
  */
 function getItem<T = unknown>(
   key: string,
@@ -72,15 +80,13 @@ function getItem<T = unknown>(
       return null
     }
 
-    const encryptedItem = localStorage.getItem(key)
+    const rawItem = localStorage.getItem(key)
 
-    if (!encryptedItem) {
+    if (!rawItem) {
       return null
     }
 
-    // Decrypt
-    const decryptedData = decrypt(encryptedItem, CONFIG.encryptionKey)
-    const storedValue: StoredValue<T> = JSON.parse(decryptedData)
+    const storedValue = parseStored<T>(rawItem)
 
     // Check expiration
     if (isExpired(storedValue.date, validStorageTimeInSeconds)) {
@@ -98,7 +104,7 @@ function getItem<T = unknown>(
 }
 
 /**
- * Set item in localStorage with encryption
+ * Set item in localStorage
  */
 function setItem<T>(key: string, value: T): void {
   try {
@@ -111,10 +117,7 @@ function setItem<T>(key: string, value: T): void {
       date: new Date().toISOString(),
     }
 
-    const serialized = JSON.stringify(storedValue)
-    const encrypted = encrypt(serialized, CONFIG.encryptionKey)
-
-    localStorage.setItem(key, encrypted)
+    localStorage.setItem(key, JSON.stringify(storedValue))
   } catch (error) {
     console.error(`[LocalStorage] Error setting item "${key}":`, error)
   }
@@ -174,16 +177,13 @@ function getItemRaw<T = unknown>(key: string): T | null {
       return null
     }
 
-    const encryptedItem = localStorage.getItem(key)
+    const rawItem = localStorage.getItem(key)
 
-    if (!encryptedItem) {
+    if (!rawItem) {
       return null
     }
 
-    const decryptedData = decrypt(encryptedItem, CONFIG.encryptionKey)
-    const storedValue: StoredValue<T> = JSON.parse(decryptedData)
-
-    return storedValue.value
+    return parseStored<T>(rawItem).value
   } catch (error) {
     console.error(`[LocalStorage] Error getting raw item "${key}":`, error)
     return null

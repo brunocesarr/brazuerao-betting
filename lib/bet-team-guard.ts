@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { ensureTeamAliases } from '@/lib/teams'
 import {
   type BetWithUnknownTeams,
   findBetsWithUnknownTeams,
@@ -68,6 +69,8 @@ export async function findUnknownBetTeams(
     client = prisma,
   }: BetTeamCheckOptions = {}
 ): Promise<BetWithUnknownTeams[]> {
+  // Fresh aliases: one just added on /admin/teams unblocks the close.
+  await ensureTeamAliases(true)
   const known = teamNamesOf(table)
   if (!known) {
     // Never block a close because of the guard itself; other checks

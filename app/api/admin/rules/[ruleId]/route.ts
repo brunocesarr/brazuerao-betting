@@ -1,3 +1,4 @@
+import { adminActorOf, recordAdminAction } from '@/lib/admin-audit'
 import { rejectUnlessAdmin } from '@/lib/admin-auth'
 import { ruleInputSchema } from '@/lib/rule-schemas'
 import {
@@ -32,7 +33,15 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
   try {
     const { ruleId } = await params
-    return NextResponse.json(await updateScoringRule(ruleId, body.data))
+    const result = await updateScoringRule(ruleId, body.data)
+    await recordAdminAction({
+      actorId: await adminActorOf(),
+      action: 'RULE_UPDATED',
+      targetId: ruleId,
+      targetName: body.data.description,
+      details: { ...body.data, newRuleId: result.rule.id },
+    })
+    return NextResponse.json(result)
   } catch (error) {
     if (error instanceof RuleNotFoundError) return notFound()
     console.error('Erro ao editar regra:', error)
@@ -50,7 +59,13 @@ export async function DELETE(request: NextRequest, { params }: Params) {
 
   try {
     const { ruleId } = await params
-    return NextResponse.json(await deleteScoringRule(ruleId))
+    const result = await deleteScoringRule(ruleId)
+    await recordAdminAction({
+      actorId: await adminActorOf(),
+      action: 'RULE_DELETED',
+      targetId: ruleId,
+    })
+    return NextResponse.json(result)
   } catch (error) {
     if (error instanceof RuleNotFoundError) return notFound()
     console.error('Erro ao excluir regra:', error)
