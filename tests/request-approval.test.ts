@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => {
     groupSeason: { findMany: vi.fn() },
     bet: { deleteMany: vi.fn() },
     betSpecialPick: { deleteMany: vi.fn() },
+    secondHalfBet: { deleteMany: vi.fn() },
   }
   return {
     tx,
@@ -165,6 +166,7 @@ describe('updateRequestStatus: rejection and removal', () => {
       where: { groupId: 'g1', userId: 'member', season: { in: [2027] } },
     })
     expect(mocks.tx.betSpecialPick.deleteMany).toHaveBeenCalled()
+    expect(mocks.tx.secondHalfBet.deleteMany).toHaveBeenCalled()
   })
 
   it('refuses to remove an approved member after the deadline', async () => {

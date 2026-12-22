@@ -39,6 +39,7 @@ model User {
 
   bets          Bet[]
   specialPicks  BetSpecialPick[]
+  secondHalfBets SecondHalfBet[]
   specialPickContests BetSpecialPickContest[]
   userBetGroups UserBetGroup[]
   passwordResetTokens PasswordResetToken[]
@@ -122,6 +123,7 @@ model BetGroup {
   scoringRuleBetGroups ScoringRuleBetGroup[]
   bets Bet[]
   specialPicks BetSpecialPick[]
+  secondHalfBets SecondHalfBet[]
   groupSeasons GroupSeason[]
 
   @@index([createdById])
@@ -254,6 +256,11 @@ model GroupSeason {
   bonusPoints         Int?
   kamikazeMultiplier  Int     @default(3)
   kamikazePenalty     Int?
+  // Second-half mini-bolão (optional, per group and season): a new bet made
+  // mid-season, after the main deadline, with its own ranking. Bets close at
+  // `secondHalfDeadlineAt`; from then the settings are frozen too.
+  secondHalfEnabled    Boolean   @default(false)
+  secondHalfDeadlineAt DateTime?
   closedAt       DateTime?
   // Set when a group admin finalizes the group's season by hand, before the
   // league-wide close: the table the ranking was scored against, and who did
@@ -270,6 +277,25 @@ model GroupSeason {
 
   @@unique([groupId, year])
   @@index([year])
+}
+
+// A member's bet in a group's second-half mini-bolão (see GroupSeason). Kept
+// apart from Bet so the main bet and its NULLS NOT DISTINCT index stay
+// untouched. Scored like the main bet (same rules, standard only).
+model SecondHalfBet {
+  id          String   @id @default(cuid())
+  userId      String
+  groupId     String
+  season      Int
+  predictions Json // Array of team names, in predicted order
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group       BetGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, groupId, season])
+  @@index([groupId, season])
 }
 
 // Frozen final ranking of a group for one season, written when the season

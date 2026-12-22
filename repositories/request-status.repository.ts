@@ -195,7 +195,8 @@ const isRankingLocked = async (groupId: string): Promise<boolean> => {
  * REJECTED, so they cannot come back through the invite link nor ask again
  * until an admin unblocks them; it used to be deleted, which let them
  * straight back in. Their bets and extra picks in the group for seasons
- * still open are removed, as is any admin role.
+ * still open (second-half mini-bolão included) are removed, as is any
+ * admin role.
  */
 const rejectMember = async (
   userId: string,
@@ -221,6 +222,9 @@ const rejectMember = async (
       where: { groupId, userId, season: { in: openSeasons } },
     })
     await tx.betSpecialPick.deleteMany({
+      where: { groupId, userId, season: { in: openSeasons } },
+    })
+    await tx.secondHalfBet.deleteMany({
       where: { groupId, userId, season: { in: openSeasons } },
     })
   })

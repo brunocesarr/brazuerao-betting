@@ -1,6 +1,7 @@
 import { authOptions } from '@/lib/auth'
 import { updateGroupBodySchema } from '@/lib/group-input'
 import { GroupForbiddenError } from '@/lib/group-roles'
+import { parseSecondHalfSettings } from '@/lib/second-half-settings'
 import { parseSpecialSettings } from '@/lib/special-settings'
 import {
   deleteBetGroup,
@@ -14,8 +15,10 @@ import {
   leaveBetGroup,
   MembershipRejectedError,
   NoSuccessorError,
+  SecondHalfSettingsError,
   updateBetGroup,
 } from '@/repositories/user-bet-group.repository'
+import { SECOND_HALF_ISSUE_MESSAGES } from '@/utils/second-half.utils'
 import { getServerSession } from 'next-auth'
 import { type NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
@@ -186,6 +189,18 @@ export async function PATCH(
       )
     }
 
+    // Omitted fields leave the second-half mini-bolão as it is.
+    const secondHalf = parseSecondHalfSettings(payload)
+    if (!secondHalf.ok) {
+      return NextResponse.json(
+        {
+          error: 'Mini-bolão do 2º turno inválido',
+          details: secondHalf.issues,
+        },
+        { status: 400 }
+      )
+    }
+
     const newUserGroup = await updateBetGroup(
       session.user.id,
       groupId,
@@ -194,7 +209,8 @@ export async function PATCH(
       isPrivate,
       deadlineAt,
       allowPublicViewing,
-      special.settings
+      special.settings,
+      secondHalf.settings
     )
     return NextResponse.json(newUserGroup)
   } catch (error) {
@@ -206,6 +222,12 @@ export async function PATCH(
             'As regras extras só podem ser alteradas até o prazo da temporada',
         },
         { status: 409 }
+      )
+    }
+    if (error instanceof SecondHalfSettingsError) {
+      return NextResponse.json(
+        { error: SECOND_HALF_ISSUE_MESSAGES[error.issue], code: error.issue },
+        { status: error.issue === 'LOCKED' ? 409 : 400 }
       )
     }
     if (error instanceof GroupDeadlineLockedError) {

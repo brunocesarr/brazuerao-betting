@@ -55,6 +55,10 @@ const GroupConsensusSection = dynamic(
   () => import('@/components/leaderboard/GroupConsensusSection'),
   { ssr: false }
 )
+const SecondHalfSection = dynamic(
+  () => import('@/components/leaderboard/SecondHalfSection'),
+  { ssr: false }
+)
 const HallOfFame = dynamic(
   () => import('@/components/leaderboard/HallOfFame'),
   { ssr: false }
@@ -116,7 +120,7 @@ export default function LeaderboardPage() {
     if (!linkedGroup) return
     focusGroup(linkedGroup)
     url.searchParams.delete('groupId')
-    window.history.replaceState(null, '', url.pathname + url.search)
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash)
     // Mount only: focusGroup changes on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -338,6 +342,15 @@ export default function LeaderboardPage() {
                   getRuleByRuleId={getRuleByRuleId}
                 />
               </>
+            )}
+
+            {/* Optional per group and season; renders nothing when off. */}
+            {selectedGroup && (
+              <SecondHalfSection
+                key={`second-half-${selectedGroup}-${selectedSeason}`}
+                groupId={selectedGroup}
+                season={selectedSeason}
+              />
             )}
 
             {/* Bets are secret until they lock: the comparison, the group's

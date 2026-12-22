@@ -17,7 +17,9 @@ describe('migrations (#7)', () => {
       }))
       .filter(({ file }) => existsSync(file))
       .map(({ name, file }) => ({ name, sql: readFileSync(file, 'utf8') }))
-      .filter(({ sql }) => sql.includes(INDEX))
+      // Quoted, so "SecondHalfBet_userId_groupId_season_key" (another
+      // table's index ending in the same name) does not count.
+      .filter(({ sql }) => sql.includes(`"${INDEX}"`))
 
     expect(touching.length).toBeGreaterThan(0)
     const last = touching[touching.length - 1]

@@ -24,6 +24,13 @@ import {
   type SpecialRuleSettings,
 } from '@/repositories/group-season.repository'
 import { type CurrentRequestBetGroup, type UserBetGroup } from '@/types/domain'
+import {
+  checkSecondHalfDeadline,
+  checkSecondHalfSettings,
+  secondHalfSettingsChanged,
+  type SecondHalfSettings,
+  type SecondHalfSettingsIssue,
+} from '@/utils/second-half.utils'
 
 /** Thrown when a group's bets for the active season are already closed. */
 export class GroupBetsClosedError extends Error {
@@ -32,6 +39,31 @@ export class GroupBetsClosedError extends Error {
     this.name = 'GroupBetsClosedError'
   }
 }
+
+/** A change of the second-half mini-bolão settings that is not allowed. */
+export class SecondHalfSettingsError extends Error {
+  constructor(public readonly issue: SecondHalfSettingsIssue) {
+    super(`Invalid second-half settings: ${issue}`)
+    this.name = 'SecondHalfSettingsError'
+  }
+}
+
+/** GroupSeason columns -> second-half settings (off without an entry). */
+const secondHalfSettingsOf = (
+  groupSeason:
+    | { secondHalfEnabled: boolean; secondHalfDeadlineAt: Date | null }
+    | null
+    | undefined
+): SecondHalfSettings => ({
+  enabled: groupSeason?.secondHalfEnabled ?? false,
+  deadlineAt: groupSeason?.secondHalfDeadlineAt ?? null,
+})
+
+/** Second-half settings as the fields exposed on a group. */
+const secondHalfFieldsOf = (settings: SecondHalfSettings) => ({
+  secondHalfEnabled: settings.enabled,
+  secondHalfDeadlineAt: settings.deadlineAt,
+})
 
 /**
  * Thrown when the deadline of a season whose bets are already revealed
@@ -74,7 +106,8 @@ const withSeasonDeadlines = async <
 ): Promise<
   (T & {
     seasonClosedAt: Date | null
-  } & ReturnType<typeof specialFieldsOf>)[]
+  } & ReturnType<typeof specialFieldsOf> &
+    ReturnType<typeof secondHalfFieldsOf>)[]
 > => {
   if (groups.length === 0) return []
 
@@ -90,6 +123,8 @@ const withSeasonDeadlines = async <
       bonusPoints: true,
       kamikazeMultiplier: true,
       kamikazePenalty: true,
+      secondHalfEnabled: true,
+      secondHalfDeadlineAt: true,
     },
   })
   const byGroup = new Map(rows.map((row) => [row.groupId, row]))
@@ -101,6 +136,7 @@ const withSeasonDeadlines = async <
       deadlineAt: groupSeason?.deadlineAt ?? g.deadlineAt,
       seasonClosedAt: groupSeason?.closedAt ?? null,
       ...specialFieldsOf(specialSettingsOf(groupSeason)),
+      ...secondHalfFieldsOf(secondHalfSettingsOf(groupSeason)),
     }
   })
 }
@@ -232,7 +268,8 @@ export const updateBetGroup = async (
   isPrivate: boolean,
   deadlineAt: Date,
   allowPublicViewing: boolean,
-  special?: Partial<SpecialRuleSettings>
+  special?: Partial<SpecialRuleSettings>,
+  secondHalf?: Partial<SecondHalfSettings>
 ) => {
   try {
     // ADMIN or ROOT of this group; throws GroupForbiddenError otherwise.
@@ -240,87 +277,127 @@ export const updateBetGroup = async (
 
     const year = await getActiveSeasonYear()
 
-    const [updatedBetGroup, effectiveDeadline, seasonClosedAt, settings] =
-      await prisma.$transaction(async (tx) => {
-        const groupId = userGroupRelation.groupId
-        // Without a season entry the effective deadline is the legacy one
-        // (getGroupDeadline): the entry starts from it, never from the
-        // requested value, so the lock below judges the real deadline.
-        const legacy = await tx.betGroup.findUniqueOrThrow({
-          where: { id: groupId },
-          select: { deadlineAt: true },
-        })
-        const current = await ensureGroupSeason(
-          groupId,
-          year,
-          legacy.deadlineAt,
-          tx
-        )
+    const [
+      updatedBetGroup,
+      effectiveDeadline,
+      seasonClosedAt,
+      settings,
+      secondHalfSettings,
+    ] = await prisma.$transaction(async (tx) => {
+      const groupId = userGroupRelation.groupId
+      // Without a season entry the effective deadline is the legacy one
+      // (getGroupDeadline): the entry starts from it, never from the
+      // requested value, so the lock below judges the real deadline.
+      const legacy = await tx.betGroup.findUniqueOrThrow({
+        where: { id: groupId },
+        select: { deadlineAt: true },
+      })
+      const current = await ensureGroupSeason(
+        groupId,
+        year,
+        legacy.deadlineAt,
+        tx
+      )
 
-        // Extra rules are per season and only change until its deadline
-        // (judged on the deadline stored BEFORE this edit, so extending it
-        // in the same request cannot reopen a season already locked).
-        let groupSeasonSettings = specialSettingsOf(current)
-        if (special !== undefined) {
-          const wanted = { ...groupSeasonSettings, ...special }
-          const changed = (
-            Object.keys(wanted) as (keyof SpecialRuleSettings)[]
-          ).some((key) => wanted[key] !== groupSeasonSettings[key])
-          if (changed) {
-            if (
-              current.closedAt ||
-              current.deadlineAt.getTime() <= Date.now()
-            ) {
-              throw new SpecialRulesLockedError()
-            }
-            groupSeasonSettings = specialSettingsOf(
-              await tx.groupSeason.update({
-                where: { id: current.id },
-                data: specialColumnsOf(wanted),
-              })
-            )
+      // Extra rules are per season and only change until its deadline
+      // (judged on the deadline stored BEFORE this edit, so extending it
+      // in the same request cannot reopen a season already locked).
+      let groupSeasonSettings = specialSettingsOf(current)
+      if (special !== undefined) {
+        const wanted = { ...groupSeasonSettings, ...special }
+        const changed = (
+          Object.keys(wanted) as (keyof SpecialRuleSettings)[]
+        ).some((key) => wanted[key] !== groupSeasonSettings[key])
+        if (changed) {
+          if (current.closedAt || current.deadlineAt.getTime() <= Date.now()) {
+            throw new SpecialRulesLockedError()
           }
+          groupSeasonSettings = specialSettingsOf(
+            await tx.groupSeason.update({
+              where: { id: current.id },
+              data: specialColumnsOf(wanted),
+            })
+          )
         }
-        // Once the deadline has passed (or the season is closed) everybody's
-        // bets are visible, so the deadline is history: it can no longer
-        // move, otherwise members could rewrite bets after seeing the
-        // others'. The other fields still save; resending the same deadline
-        // (the edit form always sends it) is fine.
-        const deadlineLocked =
-          current.closedAt !== null ||
-          current.deadlineAt.getTime() <= Date.now()
-        const deadlineChanged =
-          Math.abs(deadlineAt.getTime() - current.deadlineAt.getTime()) >
-          DEADLINE_TOLERANCE_MS
-        if (deadlineLocked && deadlineChanged && current.closedAt === null) {
-          throw new GroupDeadlineLockedError()
-        }
+      }
+      // Once the deadline has passed (or the season is closed) everybody's
+      // bets are visible, so the deadline is history: it can no longer
+      // move, otherwise members could rewrite bets after seeing the
+      // others'. The other fields still save; resending the same deadline
+      // (the edit form always sends it) is fine.
+      const deadlineLocked =
+        current.closedAt !== null || current.deadlineAt.getTime() <= Date.now()
+      const deadlineChanged =
+        Math.abs(deadlineAt.getTime() - current.deadlineAt.getTime()) >
+        DEADLINE_TOLERANCE_MS
+      if (deadlineLocked && deadlineChanged && current.closedAt === null) {
+        throw new GroupDeadlineLockedError()
+      }
 
-        // Single deadline write path: GroupSeason (source of truth) plus
-        // the legacy BetGroup mirror, in this same transaction.
-        const groupSeason =
-          !deadlineLocked && deadlineChanged
-            ? await setGroupSeasonDeadline(groupId, year, deadlineAt, tx)
-            : current
+      // Single deadline write path: GroupSeason (source of truth) plus
+      // the legacy BetGroup mirror, in this same transaction.
+      const updatedSeason =
+        !deadlineLocked && deadlineChanged
+          ? await setGroupSeasonDeadline(groupId, year, deadlineAt, tx)
+          : current
 
-        const group = await tx.betGroup.update({
-          where: { id: groupId },
+      // Second-half mini-bolão: configured AFTER the main deadline, so it
+      // has its own lock (its own deadline, or the season being frozen).
+      const secondHalfBefore = secondHalfSettingsOf(current)
+      const secondHalfWanted = { ...secondHalfBefore, ...secondHalf }
+      const now = new Date()
+      let groupSeason = updatedSeason
+      if (secondHalfSettingsChanged(secondHalfBefore, secondHalfWanted)) {
+        const issue = checkSecondHalfSettings(
+          {
+            ...secondHalfBefore,
+            mainDeadlineAt: updatedSeason.deadlineAt,
+            closedAt: current.closedAt,
+          },
+          secondHalfWanted,
+          year,
+          now
+        )
+        if (issue) throw new SecondHalfSettingsError(issue)
+        groupSeason = await tx.groupSeason.update({
+          where: { id: current.id },
           data: {
-            name,
-            challenge,
-            isPrivate,
-            allowPublicViewing,
-            updatedAt: new Date(),
+            secondHalfEnabled: secondHalfWanted.enabled,
+            secondHalfDeadlineAt: secondHalfWanted.deadlineAt,
           },
         })
+      } else if (secondHalfWanted.enabled && deadlineChanged) {
+        // The main deadline moved: the mini-bolão must still come after it.
+        const issue = checkSecondHalfDeadline(
+          secondHalfWanted.deadlineAt,
+          updatedSeason.deadlineAt,
+          year,
+          now
+        )
+        if (issue === 'DEADLINE_BEFORE_MAIN') {
+          throw new SecondHalfSettingsError(issue)
+        }
+      }
 
-        return [
-          group,
-          groupSeason.deadlineAt,
-          groupSeason.closedAt,
-          groupSeasonSettings,
-        ] as const
+      const group = await tx.betGroup.update({
+        where: { id: groupId },
+        data: {
+          name,
+          challenge,
+          isPrivate,
+          allowPublicViewing,
+          updatedAt: new Date(),
+        },
       })
+
+      return [
+        group,
+        groupSeason.deadlineAt,
+        groupSeason.closedAt,
+        groupSeasonSettings,
+        secondHalfSettingsOf(groupSeason),
+      ] as const
+    })
 
     return {
       groupId: updatedBetGroup.id,
@@ -330,6 +407,7 @@ export const updateBetGroup = async (
       deadlineAt: effectiveDeadline,
       allowPublicViewing: updatedBetGroup.allowPublicViewing,
       ...specialFieldsOf(settings),
+      ...secondHalfFieldsOf(secondHalfSettings),
       userId: userGroupRelation.userId,
       roleGroupId: userGroupRelation.roleGroupId,
       requestStatusId: userGroupRelation.requestStatusId,
@@ -568,6 +646,7 @@ export const createNewBetGroup = async (
       deadlineAt: newGroup.deadlineAt,
       allowPublicViewing: newGroup.allowPublicViewing,
       ...specialFieldsOf(special),
+      ...secondHalfFieldsOf(secondHalfSettingsOf(null)),
       userId: userBetGroup.userId,
       roleGroupId: userBetGroup.roleGroupId,
       requestStatusId: userBetGroup.requestStatusId,

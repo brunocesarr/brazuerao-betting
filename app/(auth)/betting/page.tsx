@@ -61,10 +61,13 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   CalendarClock,
+  ChevronRight,
   DoorClosedLockedIcon,
   GripVertical,
   RefreshCw,
+  Repeat2,
 } from 'lucide-react'
+import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import {
   Suspense,
@@ -828,6 +831,12 @@ function BettingContent() {
           </section>
         )}
 
+        {/* The group's second-half mini-bolão takes bets after the main
+            deadline: point to it while it is open. */}
+        {isExpired && !saveForAll && selectedGroup && (
+          <SecondHalfBanner group={selectedGroup} />
+        )}
+
         {/* Loading State */}
         {isLoadingBet && <LoadingState message="Carregando aposta..." />}
 
@@ -1035,5 +1044,49 @@ function BettingContent() {
         )}
       </div>
     </div>
+  )
+}
+
+/** Link to the group's second-half mini-bolão while it takes bets. */
+function SecondHalfBanner({ group }: { group: UserBetGroup }) {
+  // Read once per mount: the banner only needs to know it is still open.
+  const [now] = useState(() => Date.now())
+  const deadline = group.secondHalfDeadlineAt
+    ? new Date(group.secondHalfDeadlineAt)
+    : null
+  if (
+    !group.secondHalfEnabled ||
+    group.seasonClosedAt ||
+    !deadline ||
+    deadline.getTime() <= now
+  ) {
+    return null
+  }
+
+  return (
+    <Link
+      href={`/leaderboard?groupId=${encodeURIComponent(group.groupId)}#second-half`}
+      className="border-primary-400/30 bg-primary-500/10 hover:bg-primary-500/15 flex items-center gap-3 rounded-2xl border p-4 transition-colors"
+    >
+      <span className="bg-primary-500/20 text-primary-200 grid h-10 w-10 shrink-0 place-items-center rounded-xl">
+        <Repeat2 className="h-5 w-5" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-white">
+          Mini-bolão do 2º turno aberto
+        </span>
+        <span className="block text-xs text-gray-300">
+          Faça um novo palpite até{' '}
+          {deadline.toLocaleString('pt-BR', {
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}
+          , com ranking próprio.
+        </span>
+      </span>
+      <ChevronRight className="h-5 w-5 shrink-0 text-gray-400" aria-hidden />
+    </Link>
   )
 }

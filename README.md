@@ -21,6 +21,7 @@ tabela real e congelado quando a temporada termina.
 - Palpite médio do grupo, depois que as apostas fecham: mapa de calor (quantos puseram cada time em cada posição), onde você foi "do contra" e o palpite mais ousado que acertou
 - Simulador "e se…?": rearranje a tabela real (arrastar, setas ou posição) e veja como o ranking do grupo ficaria; roda no navegador com o mesmo cálculo da API (sem bônus/kamikaze) e nada é salvo
 - Conquistas e Hall da Fama por grupo: medalhas por temporada (Campeão, Nostradamus, Kamikaze certeiro, Coração certeiro, Mira laser, Coveiro, Lanterna) e títulos/pódios acumulados ao longo dos anos, calculados dos resultados congelados (`/api/groups/<id>/achievements`)
+- Mini-bolão do 2º turno (opcional, por grupo e temporada): o admin liga na edição do grupo e escolhe um prazo depois do prazo principal; cada membro faz um novo palpite da tabela final, com ranking próprio (pontuação padrão do grupo, sem bônus/kamikaze), sem mexer no ranking principal. Palpites ficam secretos até o prazo do mini-bolão (`/api/groups/<id>/second-half`)
 - Resumo da temporada em imagem (`/api/groups/<id>/recap`) com pódio, melhor e pior palpite
 - Login por e-mail e senha, rate limit gravado no Postgres e redefinição de senha por e-mail
 - Notificações push (opcional, ativadas no perfil): prazo fechando em menos de 24h, subida no ranking e Kamikaze fora da posição escolhida

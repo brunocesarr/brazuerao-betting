@@ -6,6 +6,7 @@
 import { type RuleTypeEnum } from '@/constants/constants'
 import { type CurrentRequestBetGroup } from '@/types/domain'
 import { type GroupAchievements } from '@/utils/achievements.utils'
+import { type SecondHalfStatus } from '@/utils/second-half.utils'
 
 // ============================================================================
 // SEASON MODELS
@@ -53,6 +54,39 @@ export interface GroupHistoryEntryAPIResponse {
   /** Everyone tied for last place: who pays. Older APIs omit it. */
   payers?: { userId: string; username: string; totalScore: number }[]
   me: { position: number; totalScore: number } | null
+}
+
+/** One row of the second-half mini-bolão ranking. */
+export interface SecondHalfEntryAPIResponse {
+  userId: string
+  username: string
+  /** Empty for others until the mini-bolão deadline. */
+  predictions: string[]
+  totalScore: number
+  score: ScoreEntryAPIResponse[]
+  /** Shared on ties (1, 1, 3). */
+  position: number
+}
+
+/** A group's second-half mini-bolão in one season. */
+export interface SecondHalfOverviewAPIResponse {
+  groupId: string
+  groupName: string
+  season: number
+  status: SecondHalfStatus
+  deadlineAt: string | null
+  mainDeadlineAt: string | null
+  /** Everybody's bet is public (deadline passed). */
+  revealed: boolean
+  viewer: {
+    isMember: boolean
+    /** Member and the window is open. */
+    canBet: boolean
+    bet: string[] | null
+  }
+  ranking: SecondHalfEntryAPIResponse[]
+  /** False when the league table could not be read (ranking left empty). */
+  tableAvailable: boolean
 }
 
 /** Medals and Hall of Fame of a group (closed seasons only). */

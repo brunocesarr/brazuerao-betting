@@ -27,6 +27,7 @@ import {
   Lightbulb,
   Loader2,
   Lock,
+  Repeat2,
   Sparkles,
   Trophy,
   X,
@@ -50,6 +51,9 @@ interface GroupFormData {
   bonusPoints: number | null
   kamikazeMultiplier: number
   kamikazePenalty: number | null
+  /** Second-half mini-bolão (edit only). */
+  secondHalfEnabled: boolean
+  secondHalfDeadlineAt: Date | null
   selectedRules: string[]
 }
 
@@ -194,6 +198,10 @@ export default function CreateEditGroupModal({
         bonusPoints: existingGroup.bonusPoints ?? null,
         kamikazeMultiplier: existingGroup.kamikazeMultiplier ?? 3,
         kamikazePenalty: existingGroup.kamikazePenalty ?? null,
+        secondHalfEnabled: existingGroup.secondHalfEnabled ?? false,
+        secondHalfDeadlineAt: existingGroup.secondHalfDeadlineAt
+          ? new Date(existingGroup.secondHalfDeadlineAt)
+          : null,
         selectedRules: ruleSettings?.ruleIds ?? defaultRules,
       }
     }
@@ -209,11 +217,34 @@ export default function CreateEditGroupModal({
       bonusPoints: null,
       kamikazeMultiplier: 3,
       kamikazePenalty: null,
+      secondHalfEnabled: false,
+      secondHalfDeadlineAt: null,
       selectedRules: defaultRules,
     }
   }, [isEditMode, existingGroup, defaultRules, ruleSettings])
 
   const [formData, setFormData] = useState<GroupFormData>(initialFormData)
+
+  /**
+   * The mini-bolão is set up after the main deadline, so it has its own
+   * lock: its saved deadline (then its bets are revealed) or the season
+   * being frozen.
+   */
+  const savedSecondHalfDeadline = existingGroup?.secondHalfDeadlineAt
+    ? new Date(existingGroup.secondHalfDeadlineAt)
+    : null
+  const secondHalfLocked =
+    isEditMode &&
+    !!existingGroup &&
+    (!!existingGroup.seasonClosedAt ||
+      (!!existingGroup.secondHalfEnabled &&
+        !!savedSecondHalfDeadline &&
+        savedSecondHalfDeadline.getTime() <= Date.now()))
+  const secondHalfDirty =
+    formData.secondHalfEnabled !==
+      (existingGroup?.secondHalfEnabled ?? false) ||
+    formData.secondHalfDeadlineAt?.getTime() !==
+      savedSecondHalfDeadline?.getTime()
 
   /** Last minute of the season year, local time. */
   const maxDeadline = useMemo(
@@ -290,13 +321,32 @@ export default function CreateEditGroupModal({
       newErrors.deadlineAt = 'Data de encerramento deve ser no futuro'
     }
 
+    // Checked only while it can still change (the server checks it too).
+    if (
+      isEditMode &&
+      formData.secondHalfEnabled &&
+      !secondHalfLocked &&
+      secondHalfDirty
+    ) {
+      const deadline = formData.secondHalfDeadlineAt
+      if (!deadline) {
+        newErrors.secondHalfDeadlineAt = 'Escolha o prazo do mini-bolão'
+      } else if (deadline <= new Date()) {
+        newErrors.secondHalfDeadlineAt =
+          'O prazo do mini-bolão deve ser no futuro'
+      } else if (deadline <= formData.deadlineAt) {
+        newErrors.secondHalfDeadlineAt =
+          'O prazo do mini-bolão deve ser depois do prazo das apostas'
+      }
+    }
+
     if (formData.challenge && formData.challenge.length > CHALLENGE_MAX) {
       newErrors.challenge = `Desafio deve ter no máximo ${CHALLENGE_MAX} caracteres`
     }
 
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
-  }, [formData, mode])
+  }, [formData, mode, isEditMode, secondHalfLocked, secondHalfDirty])
 
   const handleClose = useCallback(() => {
     setErrors({})
@@ -341,6 +391,13 @@ export default function CreateEditGroupModal({
       bonusPoints: formData.bonusPoints,
       kamikazeMultiplier: formData.kamikazeMultiplier,
       kamikazePenalty: formData.kamikazePenalty,
+      // Edit only: a new group configures it after creation.
+      ...(isEditMode
+        ? {
+            secondHalfEnabled: formData.secondHalfEnabled,
+            secondHalfDeadlineAt: formData.secondHalfDeadlineAt,
+          }
+        : {}),
     }
 
     // Defaults are always on; in edit mode skip rules if they never loaded.
@@ -879,6 +936,68 @@ export default function CreateEditGroupModal({
                   />
                 </div>
               </ExtraRuleSwitch>
+              {isEditMode && (
+                <ExtraRuleSwitch
+                  id="second-half"
+                  icon={Repeat2}
+                  title="Mini-bolão do 2º turno"
+                  description="Uma segunda chance para quem ficou para trás: depois do prazo principal, cada um faz um novo palpite da tabela final, com ranking próprio. Usa a pontuação padrão do grupo e não muda o ranking principal."
+                  checked={formData.secondHalfEnabled}
+                  disabled={secondHalfLocked}
+                  onChange={(checked) => {
+                    updateField('secondHalfEnabled', checked)
+                    if (checked && !formData.secondHalfDeadlineAt) {
+                      updateField(
+                        'secondHalfDeadlineAt',
+                        defaultSecondHalfDeadline(
+                          formData.deadlineAt,
+                          seasonYear,
+                          maxDeadline
+                        )
+                      )
+                    }
+                  }}
+                >
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-3">
+                      <CalendarClock className="text-primary-300 h-5 w-5 shrink-0" />
+                      <div>
+                        <p className="text-sm font-semibold text-white">
+                          {formData.secondHalfDeadlineAt
+                            ? formatDeadline(formData.secondHalfDeadlineAt)
+                            : 'Sem prazo'}
+                        </p>
+                        <p className="text-xs text-gray-400">
+                          {secondHalfLocked
+                            ? 'O prazo do mini-bolão já passou: ele não pode mais ser alterado.'
+                            : 'Prazo dos palpites do 2º turno. Deve ser depois do prazo principal.'}
+                        </p>
+                      </div>
+                    </div>
+                    <DatePickerButton
+                      value={
+                        formData.secondHalfDeadlineAt ?? formData.deadlineAt
+                      }
+                      onChange={(date) =>
+                        updateField('secondHalfDeadlineAt', date)
+                      }
+                      placeholder="Prazo do mini-bolão"
+                      disabled={secondHalfLocked}
+                      minDate={
+                        new Date(
+                          Math.max(Date.now(), formData.deadlineAt.getTime())
+                        )
+                      }
+                      maxDate={maxDeadline}
+                    />
+                  </div>
+                  {errors.secondHalfDeadlineAt && (
+                    <p role="alert" className="mt-2 text-xs text-red-300">
+                      {errors.secondHalfDeadlineAt}
+                    </p>
+                  )}
+                </ExtraRuleSwitch>
+              )}
               <p className="text-xs text-gray-400">
                 {extrasLocked
                   ? 'O prazo desta temporada já passou: as regras extras só podem mudar na próxima temporada.'
@@ -969,6 +1088,26 @@ function FormSection({
       {children}
     </section>
   )
+}
+
+/**
+ * First suggestion for the mini-bolão deadline: end of July (around the
+ * turn of the Brasileirão), or a week from the later of now and the main
+ * deadline, within the season year.
+ */
+function defaultSecondHalfDeadline(
+  mainDeadline: Date,
+  seasonYear: number,
+  maxDeadline: Date
+): Date {
+  const earliest = Math.max(Date.now(), mainDeadline.getTime())
+  const midSeason = new Date(seasonYear, 6, 31, 23, 59, 0, 0)
+  if (midSeason.getTime() > earliest) return midSeason
+
+  const nextWeek = new Date(earliest)
+  nextWeek.setDate(nextWeek.getDate() + 7)
+  nextWeek.setHours(23, 59, 0, 0)
+  return nextWeek.getTime() <= maxDeadline.getTime() ? nextWeek : maxDeadline
 }
 
 function ExtraRuleSwitch({

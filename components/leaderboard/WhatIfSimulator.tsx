@@ -1,8 +1,6 @@
 'use client'
 
-import PositionPickerDialog from '@/components/betting/PositionPickerDialog'
-import SortableTableRow from '@/components/betting/SortableTableRow'
-import { restrictToVerticalAxis } from '@/components/betting/dnd'
+import TeamOrderEditor from '@/components/betting/TeamOrderEditor'
 import RetryError from '@/components/shared/RetryError'
 import { useGroupScoringTable } from '@/lib/hooks/useGroupScoringTable'
 import { cn } from '@/lib/utils'
@@ -15,40 +13,14 @@ import {
   tableFromOrder,
 } from '@/utils/simulator.utils'
 import {
-  type Announcements,
-  closestCenter,
-  DndContext,
-  type DragEndEvent,
-  KeyboardSensor,
-  PointerSensor,
-  type UniqueIdentifier,
-  useSensor,
-  useSensors,
-} from '@dnd-kit/core'
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
-} from '@dnd-kit/sortable'
-import {
   ArrowDown,
-  ArrowLeftRight,
   ArrowUp,
   ChevronDown,
-  GripVertical,
   Info,
   RotateCcw,
   Wand2,
 } from 'lucide-react'
-import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 
 interface WhatIfSimulatorProps {
   groupId: string
@@ -60,16 +32,6 @@ interface WhatIfSimulatorProps {
 }
 
 const ordinal = (position: number) => `${position}º`
-
-type ReorderMode = 'drag' | 'swap'
-
-const modeButton = (active: boolean) =>
-  cn(
-    'flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors sm:flex-none sm:text-sm',
-    active
-      ? 'bg-primary-500 text-white shadow'
-      : 'text-gray-300 hover:bg-white/10'
-  )
 
 /**
  * "What if…?": the user rearranges the real table and sees how the group
@@ -94,10 +56,6 @@ export default function WhatIfSimulator({
 
   // Team names top to bottom; null = the real order.
   const [order, setOrder] = useState<string[] | null>(null)
-  const [pickerPred, setPickerPred] = useState<TeamPrediction | null>(null)
-  // Phones: "tap two teams to swap them" beats dragging across 20 rows.
-  const [mode, setMode] = useState<ReorderMode>('drag')
-  const [swapSourceId, setSwapSourceId] = useState<string | null>(null)
   const rankingRef = useRef<HTMLDivElement>(null)
   const tableRef = useRef<HTMLDivElement>(null)
 
@@ -120,13 +78,6 @@ export default function WhatIfSimulator({
       })),
     [simulatedTable]
   )
-  // Handlers and screen-reader messages read the latest order from a ref,
-  // so the DndContext does not get new props on every reorder.
-  const predictionsRef = useRef(predictions)
-  useEffect(() => {
-    predictionsRef.current = predictions
-  }, [predictions])
-
   // The ranking trails the drag a little on slow phones, never the list.
   const deferredTable = useDeferredValue(simulatedTable)
   const ranking = useMemo(
@@ -143,107 +94,14 @@ export default function WhatIfSimulator({
     setOrder(next.map((pred) => pred.teamName))
   }, [])
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    })
-  )
-
-  const handleDragEnd = useCallback(
-    ({ active, over }: DragEndEvent) => {
-      if (!over || active.id === over.id) return
-      const items = predictionsRef.current
-      const from = items.findIndex((item) => item.teamId === active.id)
-      const to = items.findIndex((item) => item.teamId === over.id)
-      commit(arrayMove(items, from, to))
-    },
-    [commit]
-  )
-
-  const moveTeam = useCallback(
-    (index: number, direction: 'up' | 'down') => {
-      const items = predictionsRef.current
-      const target = direction === 'up' ? index - 1 : index + 1
-      if (target < 0 || target >= items.length) return
-      commit(arrayMove(items, index, target))
-    },
-    [commit]
-  )
-
-  /** Swap mode: first tap picks a team, second tap swaps both. */
-  const handleSwapTap = useCallback(
-    (pred: TeamPrediction) => {
-      if (!swapSourceId) {
-        setSwapSourceId(pred.teamId)
-        return
-      }
-      setSwapSourceId(null)
-      if (swapSourceId === pred.teamId) return
-
-      const items = [...predictionsRef.current]
-      const a = items.findIndex((item) => item.teamId === swapSourceId)
-      const b = items.findIndex((item) => item.teamId === pred.teamId)
-      if (a === -1 || b === -1) return
-      ;[items[a], items[b]] = [items[b], items[a]]
-      commit(items)
-    },
-    [swapSourceId, commit]
-  )
-
-  const changeMode = (next: ReorderMode) => {
-    setMode(next)
-    setSwapSourceId(null)
-  }
-
-  const resetTable = () => {
-    setOrder(null)
-    setSwapSourceId(null)
-  }
+  const resetTable = () => setOrder(null)
 
   const scrollToRanking = () =>
     rankingRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const scrollToTable = () =>
     tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
-  // teamId is the team name in the simulator.
-  const swapSourceName = swapSourceId
   const leader = ranking[0]
-
-  const moveToPosition = (position: number) => {
-    if (!pickerPred) return
-    const items = predictionsRef.current
-    const from = items.findIndex((item) => item.teamId === pickerPred.teamId)
-    commit(arrayMove(items, from, position - 1))
-    setPickerPred(null)
-  }
-
-  const accessibility = useMemo(() => {
-    const nameOf = (id: UniqueIdentifier) => String(id)
-    const positionOf = (id: UniqueIdentifier) =>
-      predictionsRef.current.findIndex((p) => p.teamId === id) + 1
-    const announcements: Announcements = {
-      onDragStart: ({ active }) =>
-        `${nameOf(active.id)} selecionado na posição ${positionOf(active.id)}.`,
-      onDragOver: ({ active, over }) =>
-        over
-          ? `${nameOf(active.id)} sobre a posição ${positionOf(over.id)}.`
-          : undefined,
-      onDragEnd: ({ active, over }) =>
-        over
-          ? `${nameOf(active.id)} solto na posição ${positionOf(over.id)}.`
-          : `${nameOf(active.id)} solto.`,
-      onDragCancel: ({ active }) =>
-        `Movimento cancelado. ${nameOf(active.id)} voltou à posição ${positionOf(active.id)}.`,
-    }
-    return {
-      announcements,
-      screenReaderInstructions: {
-        draggable:
-          'Para pegar um time, pressione espaço ou enter. Use as setas para mover, espaço ou enter para soltar e Esc para cancelar.',
-      },
-    }
-  }, [])
 
   const tableLabel = data?.closed
     ? 'Começa pela tabela final do campeonato.'
@@ -365,80 +223,16 @@ export default function WhatIfSimulator({
 
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:items-start">
               <div ref={tableRef} className="min-w-0 scroll-mt-24">
-                <div
-                  role="group"
-                  aria-label="Como mexer na tabela"
-                  className="mb-3 flex rounded-xl border border-white/10 bg-black/30 p-1 sm:inline-flex"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={mode === 'drag'}
-                    onClick={() => changeMode('drag')}
-                    className={modeButton(mode === 'drag')}
-                  >
-                    <GripVertical className="h-4 w-4" aria-hidden />
-                    Arrastar
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mode === 'swap'}
-                    onClick={() => changeMode('swap')}
-                    className={modeButton(mode === 'swap')}
-                  >
-                    <ArrowLeftRight className="h-4 w-4" aria-hidden />
-                    Tocar e trocar
-                  </button>
-                </div>
-                {mode === 'swap' && (
-                  <p
-                    className="mb-3 px-1 text-xs text-gray-400"
-                    aria-live="polite"
-                  >
-                    {swapSourceName
-                      ? `Agora toque no time que vai trocar de lugar com ${swapSourceName}.`
-                      : 'Toque em um time e depois em outro para trocar os dois de lugar.'}
-                  </p>
-                )}
-                <DndContext
-                  sensors={sensors}
-                  collisionDetection={closestCenter}
-                  modifiers={[restrictToVerticalAxis]}
-                  onDragEnd={handleDragEnd}
-                  accessibility={accessibility}
-                >
-                  <SortableContext
-                    items={predictions.map((p) => p.teamId)}
-                    strategy={verticalListSortingStrategy}
-                  >
-                    <ol
-                      className="space-y-1.5"
-                      aria-label="Tabela simulada do campeonato"
-                    >
-                      {predictions.map((pred, index) => {
-                        const real = realPositionOf.get(pred.teamName)
-                        return (
-                          <SortableTableRow
-                            key={pred.teamId}
-                            pred={pred}
-                            index={index}
-                            total={predictions.length}
-                            disabled={false}
-                            moveTeam={moveTeam}
-                            onPickPosition={setPickerPred}
-                            swapMode={mode === 'swap'}
-                            isSwapSource={swapSourceId === pred.teamId}
-                            swapSourceName={swapSourceName}
-                            onSwapTap={handleSwapTap}
-                            delta={
-                              real === undefined ? null : real - pred.position
-                            }
-                            deltaReference="a tabela real"
-                          />
-                        )
-                      })}
-                    </ol>
-                  </SortableContext>
-                </DndContext>
+                <TeamOrderEditor
+                  predictions={predictions}
+                  onChange={commit}
+                  label="Tabela simulada do campeonato"
+                  deltaOf={(pred) => {
+                    const real = realPositionOf.get(pred.teamName)
+                    return real === undefined ? null : real - pred.position
+                  }}
+                  deltaReference="a tabela real"
+                />
 
                 {/* Phones: the ranking sits below 20 rows, so a bar pinned
                   above the tab bar keeps the result in sight while the
@@ -543,13 +337,6 @@ export default function WhatIfSimulator({
                 </ol>
               </div>
             </div>
-
-            <PositionPickerDialog
-              pred={pickerPred}
-              total={predictions.length}
-              onPick={moveToPosition}
-              onClose={() => setPickerPred(null)}
-            />
           </>
         )}
       </div>

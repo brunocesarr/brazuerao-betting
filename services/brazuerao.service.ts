@@ -12,6 +12,7 @@ import {
   type GroupSeasonRulesAPIResponse,
   type SeasonRuleAPIResponse,
   type SeasonSummaryAPIResponse,
+  type SecondHalfOverviewAPIResponse,
   type TeamPositionAPIResponse,
   type UserBetAPIResponse,
   type UserScoreAPIResponse,
@@ -98,6 +99,50 @@ async function getGroupHistory(
     const { data } = await appBrazuerao.get(`/groups/${groupId}/history`)
     return data as GroupHistoryAPIResponse
   }, `${API_SOURCE}/groups/${groupId}/history`)
+}
+
+/**
+ * A group's second-half mini-bolão: state, my bet and its ranking
+ */
+async function getSecondHalf(
+  groupId: string,
+  season: number
+): Promise<SecondHalfOverviewAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(`/groups/${groupId}/second-half`, {
+      params: { season },
+    })
+
+    // Defensive: the HTTP client does not throw on 4xx/5xx.
+    if (
+      !data ||
+      typeof data.status !== 'string' ||
+      !Array.isArray(data.ranking)
+    ) {
+      throw new Error(
+        data?.error ?? 'Falha ao carregar o mini-bolão do 2º turno.'
+      )
+    }
+    return data as SecondHalfOverviewAPIResponse
+  }, `${API_SOURCE}/groups/${groupId}/second-half`)
+}
+
+/**
+ * Saves my second-half bet in a group (active season, while open)
+ */
+async function saveSecondHalfBet(
+  groupId: string,
+  predictions: string[]
+): Promise<{ predictions: string[]; updatedAt: string }> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.put(`/groups/${groupId}/second-half`, {
+      predictions,
+    })
+    if (!data?.bet) {
+      throw new Error(data?.error ?? 'Falha ao salvar o palpite do 2º turno.')
+    }
+    return data.bet
+  }, `${API_SOURCE}/groups/${groupId}/second-half`)
 }
 
 /**
@@ -428,6 +473,8 @@ export {
   getLeaderboardGroups,
   getScoreForLeaderboardGroup,
   getSeasons,
+  getSecondHalf,
+  saveSecondHalfBet,
   saveUserBet,
   updateGroupIdForUserBet,
 }

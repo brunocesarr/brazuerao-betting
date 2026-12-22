@@ -124,6 +124,10 @@ export interface UserBetGroup {
   kamikazeMultiplier?: number
   /** null = automatic (highest rule value + 1). */
   kamikazePenalty?: number | null
+  /** Second-half mini-bolão of the active season (optional). */
+  secondHalfEnabled?: boolean
+  /** When its bets close (null while off). */
+  secondHalfDeadlineAt?: Date | string | null
 }
 
 /**
@@ -234,4 +238,7 @@ export interface GroupSpecialSettings {
   bonusPoints?: number | null
   kamikazeMultiplier?: number
   kamikazePenalty?: number | null
+  /** Second-half mini-bolão (edit only). */
+  secondHalfEnabled?: boolean
+  secondHalfDeadlineAt?: Date | string | null
 }
