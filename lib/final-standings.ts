@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma'
 import { isTableComplete } from '@/lib/season-lifecycle'
 import { getStandings } from '@/lib/standings'
+import { ensureTeamAliases } from '@/lib/teams'
 import {
   type FinalStandingsAPIResponse,
   type GroupScoringTableAPIResponse,
@@ -83,6 +84,7 @@ export async function getScoringTableForGroup(
   groupId: string,
   year: number
 ): Promise<GroupScoringTableAPIResponse> {
+  await ensureTeamAliases()
   const final = await getFinalStandingsForGroup(groupId, year)
   if (final.closed && final.table.length > 0) {
     return { year, closed: true, table: final.table }

@@ -1,3 +1,4 @@
+import { adminActorOf, recordAdminAction } from '@/lib/admin-audit'
 import { rejectUnlessAdmin } from '@/lib/admin-auth'
 import { validateTable } from '@/lib/globo-esporte'
 import { closeSeason } from '@/lib/season-lifecycle'
@@ -62,7 +63,24 @@ export async function POST(
   }
 
   try {
-    return NextResponse.json(await closeSeason(year, body.data))
+    const result = await closeSeason(year, body.data)
+    if (result.closed) {
+      // force also freezes bets with team names the table does not know
+      // (allowUnknownTeams defaults to it).
+      await recordAdminAction({
+        actorId: await adminActorOf(),
+        action: 'SEASON_CLOSED',
+        season: year,
+        details: {
+          force: body.data.force ?? false,
+          allowUnknownTeams: body.data.force ?? false,
+          maxMissingMatches: body.data.maxMissingMatches ?? null,
+          handTypedTable: !!body.data.standings,
+          groups: result.groups,
+        },
+      })
+    }
+    return NextResponse.json(result)
   } catch (error) {
     console.error('[admin] close season failed:', error)
     return NextResponse.json(

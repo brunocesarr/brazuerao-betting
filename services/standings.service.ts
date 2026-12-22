@@ -2,6 +2,7 @@ import { withAPIErrorHandling } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
 import { type TeamPositionAPIResponse } from '@/types/api'
+import { registerTeamAliases } from '@/utils/team-name.utils'
 
 /** League table for the active season, as shown on the home page. */
 export interface ActiveSeasonStandings {
@@ -115,4 +116,26 @@ export async function getActiveSeasonTeams(): Promise<ActiveSeasonTeams> {
     }
     return result
   }, 'Brazuerao API/seasons/active/teams')
+}
+
+/**
+ * Loads the team aliases edited on /admin/teams into the browser's name
+ * comparisons. Best-effort: without them the built-in list still applies.
+ */
+export async function loadTeamAliases(): Promise<void> {
+  try {
+    const { data } = await appBrazuerao.get('/teams/aliases')
+    if (data && Array.isArray(data.aliases)) {
+      registerTeamAliases(
+        data.aliases.filter(
+          (pair: unknown): pair is [string, string] =>
+            Array.isArray(pair) &&
+            pair.length === 2 &&
+            pair.every((value) => typeof value === 'string')
+        )
+      )
+    }
+  } catch {
+    // Built-in aliases keep working.
+  }
 }

@@ -7,6 +7,7 @@ import {
 } from '@/lib/errors'
 import { appBrazuerao } from '@/repositories/apiBrazuerao'
 import localStorageService from '@/services/local-storage.service'
+import { type AdminActionEntryAPIResponse } from '@/types/api'
 import {
   type CurrentRequestBetGroup,
   type GroupSpecialSettings,
@@ -297,6 +298,25 @@ async function unblockGroupMember(groupId: string, userId: string) {
 }
 
 /**
+ * The group's admin log, newest first (group admins)
+ */
+async function getGroupAdminActions(
+  groupId: string,
+  before?: string
+): Promise<AdminActionEntryAPIResponse[]> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get(
+      `/user/groups/${groupId}/admin-actions`,
+      { params: before ? { before } : undefined }
+    )
+    if (!data || !Array.isArray(data.actions)) {
+      throw new Error(data?.error ?? 'Falha ao carregar o histórico.')
+    }
+    return data.actions
+  }, `${API_SOURCE}/user/groups/${groupId}/admin-actions`)
+}
+
+/**
  * Create new user from the Brazuerão API
  */
 async function createNewUser(name: string, email: string, password: string) {
@@ -331,6 +351,7 @@ export {
   finalizeGroupSeason,
   getBetGroupsByUserId,
   getCurrentRequestByBetGroup,
+  getGroupAdminActions,
   getUserInfo,
   joinBetGroup,
   leaveBetGroup,

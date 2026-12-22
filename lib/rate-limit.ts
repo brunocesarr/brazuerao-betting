@@ -89,6 +89,21 @@ export const RATE_LIMITS = {
     windowSeconds: 60 * 60,
     onDatabaseError: 'memory',
   },
+  /**
+   * New-password submissions from one IP. Reset tokens are long random
+   * values, so this mainly stops a script from hammering the endpoint.
+   */
+  resetPasswordPerIp: {
+    limit: 10,
+    windowSeconds: 60 * 60,
+    onDatabaseError: 'memory',
+  },
+  /** Reset-link checks from one IP (the reset page runs one per visit). */
+  verifyResetTokenPerIp: {
+    limit: 30,
+    windowSeconds: 60 * 60,
+    onDatabaseError: 'memory',
+  },
   /** Push subscribe/unsubscribe calls of one user. */
   pushSubscribePerUser: {
     limit: 30,

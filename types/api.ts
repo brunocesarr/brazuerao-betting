@@ -56,6 +56,18 @@ export interface GroupHistoryEntryAPIResponse {
   me: { position: number; totalScore: number } | null
 }
 
+/** One entry of the admin log. */
+export interface AdminActionEntryAPIResponse {
+  id: string
+  /** See constants/admin-actions.constants.ts. */
+  action: string
+  actorName: string | null
+  targetName: string | null
+  season: number | null
+  details: unknown
+  createdAt: string
+}
+
 /** One row of the second-half mini-bolão ranking. */
 export interface SecondHalfEntryAPIResponse {
   userId: string

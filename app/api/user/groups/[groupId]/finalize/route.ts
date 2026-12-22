@@ -1,3 +1,4 @@
+import { recordAdminAction } from '@/lib/admin-audit'
 import { authOptions } from '@/lib/auth'
 import { GroupForbiddenError } from '@/lib/group-roles'
 import {
@@ -41,6 +42,12 @@ export async function POST(
     const { groupId } = await params
     const result = await finalizeGroupSeason(session.user.id, groupId, {
       force: body.data.force ?? false,
+    })
+    await recordAdminAction({
+      actorId: session.user.id,
+      action: 'GROUP_SEASON_FINALIZED',
+      groupId,
+      details: { force: body.data.force ?? false, ...result },
     })
 
     return NextResponse.json({ finalized: true, ...result })

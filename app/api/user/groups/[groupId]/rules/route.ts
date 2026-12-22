@@ -1,3 +1,4 @@
+import { recordAdminAction } from '@/lib/admin-audit'
 import { authOptions } from '@/lib/auth'
 import { assertGroupManager, GroupForbiddenError } from '@/lib/group-roles'
 import { groupRulesSchema } from '@/lib/rule-schemas'
@@ -13,15 +14,19 @@ export const dynamic = 'force-dynamic'
 
 type Params = { params: Promise<{ groupId: string }> }
 
-/** Group ADMIN/ROOT only. Returns an error response or null. */
-async function authorize(groupId: string) {
+/**
+ * Group ADMIN/ROOT only. Returns an error response, or the manager's id.
+ */
+async function authorize(
+  groupId: string
+): Promise<NextResponse | { userId: string }> {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Não autorizado' }, { status: 401 })
   }
   try {
     await assertGroupManager(session.user.id, groupId)
-    return null
+    return { userId: session.user.id }
   } catch (error) {
     if (error instanceof GroupForbiddenError) {
       return NextResponse.json(
@@ -36,8 +41,8 @@ async function authorize(groupId: string) {
 export async function GET(_request: NextRequest, { params }: Params) {
   try {
     const { groupId } = await params
-    const denied = await authorize(groupId)
-    if (denied) return denied
+    const auth = await authorize(groupId)
+    if (auth instanceof NextResponse) return auth
 
     return NextResponse.json(await getGroupRuleSettings(groupId), {
       headers: { 'Cache-Control': 'private, no-store' },
@@ -54,8 +59,8 @@ export async function GET(_request: NextRequest, { params }: Params) {
 export async function PUT(request: NextRequest, { params }: Params) {
   try {
     const { groupId } = await params
-    const denied = await authorize(groupId)
-    if (denied) return denied
+    const auth = await authorize(groupId)
+    if (auth instanceof NextResponse) return auth
 
     const body = groupRulesSchema.safeParse(
       await request.json().catch(() => null)
@@ -64,7 +69,16 @@ export async function PUT(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: 'Dados inválidos' }, { status: 400 })
     }
 
-    return NextResponse.json(await setGroupRules(groupId, body.data.ruleIds))
+    const result = await setGroupRules(groupId, body.data.ruleIds)
+    if (result.changed) {
+      await recordAdminAction({
+        actorId: auth.userId,
+        action: 'GROUP_RULES_UPDATED',
+        groupId,
+        details: { ruleIds: result.ruleIds },
+      })
+    }
+    return NextResponse.json(result)
   } catch (error) {
     if (error instanceof InvalidRulesError) {
       return NextResponse.json({ error: error.message }, { status: 400 })

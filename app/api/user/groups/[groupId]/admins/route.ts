@@ -1,3 +1,4 @@
+import { recordAdminAction } from '@/lib/admin-audit'
 import { authOptions } from '@/lib/auth'
 import { GroupForbiddenError } from '@/lib/group-roles'
 import { setGroupAdmin } from '@/repositories/user-bet-group.repository'
@@ -39,6 +40,13 @@ export async function PATCH(
       groupId,
       body.data.isAdmin
     )
+
+    await recordAdminAction({
+      actorId: session.user.id,
+      action: body.data.isAdmin ? 'GROUP_ADMIN_GRANTED' : 'GROUP_ADMIN_REVOKED',
+      groupId,
+      targetUserId: body.data.userId,
+    })
 
     return NextResponse.json({ member })
   } catch (error) {

@@ -1,5 +1,6 @@
 import { fetchGloboStandings } from '@/lib/globo-esporte'
 import { getActiveSeasonYear, getSeasonByYear } from '@/lib/season'
+import { ensureTeamAliases } from '@/lib/teams'
 import { type TeamPositionAPIResponse } from '@/types/api'
 import { isPreseasonTable } from '@/utils/standings-table.utils'
 
@@ -81,6 +82,7 @@ export async function getLiveStandings(
   year: number,
   options: { fresh?: boolean } = {}
 ): Promise<TeamPositionAPIResponse[]> {
+  await ensureTeamAliases()
   const live = await fetchGloboStandings(options)
   if (isPreseasonTable(live)) return []
   return (await isPreviousSeasonTable(live, year)) ? [] : live
@@ -113,6 +115,8 @@ export async function getPreseasonTeams(
 export async function getStandings(
   year: number
 ): Promise<TeamPositionAPIResponse[]> {
+  // Whatever scores against this table compares names with the aliases.
+  await ensureTeamAliases()
   const season = await getSeasonByYear(year)
   const frozen = season?.finalStandings as TeamPositionAPIResponse[] | null
 

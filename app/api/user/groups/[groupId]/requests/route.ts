@@ -1,3 +1,4 @@
+import { memberStatusAction, recordAdminAction } from '@/lib/admin-audit'
 import { authOptions } from '@/lib/auth'
 import { GroupForbiddenError } from '@/lib/group-roles'
 import {
@@ -99,6 +100,13 @@ export async function PATCH(
       body.data.statusId
     )
 
+    await recordAdminAction({
+      actorId: session.user.id,
+      action: await memberStatusAction(body.data.statusId),
+      groupId,
+      targetUserId: body.data.userId,
+    })
+
     return NextResponse.json({
       request: userGroup,
     })
@@ -158,6 +166,12 @@ export async function DELETE(
 
     const { groupId } = await params
     await unblockMember(session.user.id, body.data.userId, groupId)
+    await recordAdminAction({
+      actorId: session.user.id,
+      action: 'MEMBER_UNBLOCKED',
+      groupId,
+      targetUserId: body.data.userId,
+    })
     return NextResponse.json({ success: true })
   } catch (error) {
     if (error instanceof GroupForbiddenError) {

@@ -1,6 +1,13 @@
+import {
+  diffSettings,
+  readGroupSettings,
+  recordAdminAction,
+  settingsSnapshotOf,
+} from '@/lib/admin-audit'
 import { authOptions } from '@/lib/auth'
 import { updateGroupBodySchema } from '@/lib/group-input'
 import { GroupForbiddenError } from '@/lib/group-roles'
+import { getActiveSeasonYear } from '@/lib/season'
 import { parseSecondHalfSettings } from '@/lib/second-half-settings'
 import { parseSpecialSettings } from '@/lib/special-settings'
 import {
@@ -201,6 +208,10 @@ export async function PATCH(
       )
     }
 
+    // Read before the edit, for the admin log (only what changed is kept).
+    const year = await getActiveSeasonYear()
+    const before = await readGroupSettings(groupId, year)
+
     const newUserGroup = await updateBetGroup(
       session.user.id,
       groupId,
@@ -212,6 +223,19 @@ export async function PATCH(
       special.settings,
       secondHalf.settings
     )
+
+    if (before) {
+      const changes = diffSettings(before, settingsSnapshotOf(newUserGroup))
+      if (Object.keys(changes).length > 0) {
+        await recordAdminAction({
+          actorId: session.user.id,
+          action: 'GROUP_SETTINGS_UPDATED',
+          groupId,
+          season: year,
+          details: { changes },
+        })
+      }
+    }
     return NextResponse.json(newUserGroup)
   } catch (error) {
     console.error('Update error:', error)

@@ -4,6 +4,7 @@ import {
   getGroupSeasonStatus,
   STATUS_TONE_CLASSES,
 } from '@/components/user/groups/group-status'
+import GroupAdminLog from '@/components/user/groups/GroupAdminLog'
 import GroupRulesPreview from '@/components/user/groups/GroupRulesPreview'
 import { DefaultValues, RequestStatusEnum } from '@/constants/constants'
 import { useAuth } from '@/lib/contexts/AuthContext'
@@ -885,6 +886,8 @@ export default function MyGroupRequestTable({
           )}
         </div>
       )}
+
+      <GroupAdminLog groupId={userBetGroup.groupId} />
     </div>
   )
 }

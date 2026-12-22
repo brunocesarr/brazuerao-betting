@@ -10,7 +10,7 @@
 /** Hyphens/dashes, underscore, dot, comma, apostrophes and slash. */
 const PUNCTUATION = /[-\u2010-\u2015_.,'\u2019/]/g
 
-const baseNormalize = (name: string) =>
+export const baseNormalize = (name: string) =>
   name
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -27,9 +27,10 @@ const baseNormalize = (name: string) =>
  *
  * `npm run db:check` lists bets with names outside the season list, and the
  * season close refuses to freeze results while such bets exist
- * (lib/bet-team-guard.ts): use those reports to extend this list.
+ * (lib/bet-team-guard.ts). New spellings are added by site admins on
+ * /admin/teams (Team table, no deploy needed); this list is the fallback.
  */
-const RAW_TEAM_ALIASES: Record<string, string> = {
+export const RAW_TEAM_ALIASES: Record<string, string> = {
   // Athletico-PR
   'Athletico Paranaense': 'Athletico-PR',
   'Atlético Paranaense': 'Athletico-PR',
@@ -51,17 +52,47 @@ const RAW_TEAM_ALIASES: Record<string, string> = {
   'Esporte Clube Vitória': 'Vitória',
 }
 
-const TEAM_ALIASES = new Map(
+const BUILT_IN_ALIASES = new Map(
   Object.entries(RAW_TEAM_ALIASES).map(([alias, canonical]) => [
     baseNormalize(alias),
     baseNormalize(canonical),
   ])
 )
 
+/**
+ * Aliases registered at runtime from the Team table (edited by site admins
+ * without a deploy). They are added on top of the built-in list above,
+ * which stays as the fallback when the database has none.
+ */
+let registeredAliases = new Map<string, string>()
+
+/**
+ * Replaces the runtime aliases with `pairs` of [alternative spelling,
+ * canonical name]. Called by the server after reading the Team table and by
+ * the browser after receiving the list from the API.
+ */
+export function registerTeamAliases(pairs: [string, string][]) {
+  registeredAliases = new Map(
+    pairs
+      .map(([alias, canonical]) => [
+        baseNormalize(alias),
+        baseNormalize(canonical),
+      ])
+      .filter(([alias, canonical]) => alias && canonical && alias !== canonical)
+      .map(([alias, canonical]) => [alias, canonical] as [string, string])
+  )
+}
+
 export const normalizeTeamName = (name: string) => {
   const key = baseNormalize(name)
-  return TEAM_ALIASES.get(key) ?? key
+  return registeredAliases.get(key) ?? BUILT_IN_ALIASES.get(key) ?? key
 }
+
+/** "Athletico-PR" -> "athletico-pr" (Team.slug). */
+export const slugifyTeamName = (name: string) =>
+  baseNormalize(name)
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
 
 /** True when the bet and the team list do not contain the same teams. */
 export const isBetOutdated = (

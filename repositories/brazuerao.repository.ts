@@ -1,7 +1,9 @@
 import { predictionSchema } from '@/helpers/schemas'
+import { withLeaderboardCache } from '@/lib/leaderboard-cache'
 import { prisma } from '@/lib/prisma'
 import { getActiveSeasonYear } from '@/lib/season'
 import { getStandings } from '@/lib/standings'
+import { ensureTeamAliases } from '@/lib/teams'
 import {
   getFrozenLeaderboard,
   getGroupSeasonRules,
@@ -169,6 +171,7 @@ const computeLeaderboard = async (
   { includeSpecial = false }: { includeSpecial?: boolean } = {}
 ): Promise<LeaderboardEntry[]> => {
   try {
+    await ensureTeamAliases()
     const [groupBets, approvedMembers] = await Promise.all([
       getUserBetsByGroupId(groupId, season),
       prisma.userBetGroup.findMany({
@@ -241,11 +244,20 @@ const computeLeaderboard = async (
 
 /**
  * Group ranking for a season. Closed seasons return the frozen results;
- * open ones are computed live.
+ * open ones are computed live, reusing the cached ranking while neither
+ * the league table nor the group's data changed.
  */
 const getLeaderboard = async (groupId: string, season: number) => {
   const frozen = await getFrozenLeaderboard(groupId, season)
-  if (!frozen) return computeLeaderboard(groupId, season)
+  if (!frozen) {
+    // No table, no cache: compute as before (a group without bets still
+    // answers an empty ranking; with bets the table error surfaces).
+    const table = await getStandings(season).catch(() => null)
+    if (!table) return computeLeaderboard(groupId, season)
+    return withLeaderboardCache(groupId, season, table, () =>
+      computeLeaderboard(groupId, season, table)
+    )
+  }
 
   // Frozen rows already hold the extra points in `score`; the picks are
   // attached so the lines can show what each member chose.

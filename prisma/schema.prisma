@@ -124,6 +124,7 @@ model BetGroup {
   bets Bet[]
   specialPicks BetSpecialPick[]
   secondHalfBets SecondHalfBet[]
+  leaderboardCaches LeaderboardCache[]
   groupSeasons GroupSeason[]
 
   @@index([createdById])
@@ -372,4 +373,61 @@ model NotificationState {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, key])
+}
+
+/// What admins did: group managers (member decisions, special-pick reviews,
+/// settings, rules, closing) and site admins (season close, rollover, team
+/// list, global rules). No foreign keys and names copied, so the history
+/// survives renames and deleted accounts. Written best-effort after the
+/// action succeeded (see lib/admin-audit.ts).
+model AdminAction {
+  id        String   @id @default(cuid())
+  /// null = done with ADMIN_SECRET (no user) or by the system.
+  actorId   String?
+  actorName String?
+  action    String
+  groupId   String?
+  season    Int?
+  /// The user, rule or pick the action was about.
+  targetId   String?
+  targetName String?
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([groupId, createdAt])
+  @@index([createdAt])
+}
+
+/// Live ranking of a group for a season, kept with the hash of everything it
+/// was computed from (league table, bets, members, extra picks, rules,
+/// names, deploy). A request whose hash matches reuses it; anything else
+/// recomputes and overwrites it (lib/leaderboard-cache.ts). Closed seasons
+/// use GroupSeasonResult instead.
+model LeaderboardCache {
+  groupId    String
+  season     Int
+  key        String
+  entries    Json
+  computedAt DateTime @default(now())
+
+  group      BetGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, season])
+}
+
+/// A club, with the spellings sources use for it. Bets still store team
+/// names: `aliases` fold alternative spellings into `name` when comparing
+/// (utils/team-name.utils.ts), on top of the built-in list. Site admins
+/// edit them on /admin/teams, no deploy needed. Never give two clubs the
+/// same alias.
+model Team {
+  id          String   @id @default(cuid())
+  /// Stable id for URLs and, later, for bets (e.g. "athletico-pr").
+  slug        String   @unique
+  /// Canonical name, as the league table (Globo Esporte) writes it.
+  name        String
+  sofascoreId Int?     @unique
+  aliases     String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
 }

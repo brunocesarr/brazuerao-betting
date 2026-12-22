@@ -1,3 +1,4 @@
+import { adminActorOf, recordAdminAction } from '@/lib/admin-audit'
 import { rejectUnlessAdmin } from '@/lib/admin-auth'
 import { prisma } from '@/lib/prisma'
 import { getSeasonTeams, parseSeasonTeams } from '@/lib/season-teams'
@@ -108,6 +109,12 @@ export async function PUT(request: Request, context: RouteContext) {
     where: { year },
     data: { teams: teams as unknown as Prisma.InputJsonValue },
   })
+  await recordAdminAction({
+    actorId: await adminActorOf(),
+    action: 'SEASON_TEAMS_SET',
+    season: year,
+    details: { teams: teams.map((team) => team.name) },
+  })
 
   // Names that were not in last season: should be only the promoted teams.
   // Anything else is most likely a spelling mismatch with the Globo table.
@@ -148,6 +155,11 @@ export async function DELETE(request: Request, context: RouteContext) {
   await prisma.season.update({
     where: { year },
     data: { teams: Prisma.DbNull },
+  })
+  await recordAdminAction({
+    actorId: await adminActorOf(),
+    action: 'SEASON_TEAMS_CLEARED',
+    season: year,
   })
 
   return NextResponse.json({ year, teams: [] })

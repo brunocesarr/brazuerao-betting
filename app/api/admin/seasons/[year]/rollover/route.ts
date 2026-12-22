@@ -1,3 +1,4 @@
+import { adminActorOf, recordAdminAction } from '@/lib/admin-audit'
 import { rejectUnlessAdmin } from '@/lib/admin-auth'
 import { rolloverSeason } from '@/lib/season-lifecycle'
 import { NextResponse } from 'next/server'
@@ -38,7 +39,17 @@ export async function POST(
   }
 
   try {
-    return NextResponse.json(await rolloverSeason(year, body.data))
+    const result = await rolloverSeason(year, body.data)
+    await recordAdminAction({
+      actorId: await adminActorOf(),
+      action: 'SEASON_ROLLED_OVER',
+      season: year,
+      details: {
+        force: body.data.force ?? false,
+        betsCloseAt: body.data.betsCloseAt ?? null,
+      },
+    })
+    return NextResponse.json(result)
   } catch (error) {
     console.error('[admin] rollover failed:', error)
     return NextResponse.json(

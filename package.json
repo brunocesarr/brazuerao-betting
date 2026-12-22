@@ -20,7 +20,8 @@
     "db:check": "tsx scripts/check-db-invariants.ts",
     "postinstall": "prisma generate",
     "import:history": "tsx scripts/import-history.ts",
-    "fix:season": "tsx scripts/fix-early-open-season.ts"
+    "fix:season": "tsx scripts/fix-early-open-season.ts",
+    "teams:seed": "tsx scripts/seed-teams.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

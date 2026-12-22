@@ -1,5 +1,6 @@
 import { getActiveSeasonYear, getSeasonByYear } from '@/lib/season'
 import { getPreseasonTeams, getStandings } from '@/lib/standings'
+import { ensureTeamAliases } from '@/lib/teams'
 import { type TeamPositionAPIResponse } from '@/types/api'
 import { normalizeTeamName } from '@/utils/team-name.utils'
 
@@ -65,6 +66,7 @@ export const findUnknownTeams = (
 }
 
 export async function getSeasonTeams(yearArg?: number): Promise<SeasonTeams> {
+  await ensureTeamAliases()
   const year = yearArg ?? (await getActiveSeasonYear())
   const season = await getSeasonByYear(year)
 
