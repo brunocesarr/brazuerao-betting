@@ -8,6 +8,7 @@ import LeaderboardHero, {
   type HeroStatus,
 } from '@/components/leaderboard/LeaderboardHero'
 import { LeaderboardTable } from '@/components/leaderboard/LeaderboardTable'
+import { mergedHref } from '@/components/leaderboard/merged/merged-ui'
 import MyRankBar from '@/components/leaderboard/MyRankBar'
 import { PastSeasonBanner } from '@/components/leaderboard/PastSeasonBanner'
 import Podium from '@/components/leaderboard/Podium'
@@ -22,8 +23,9 @@ import { useBetDeadline } from '@/lib/hooks/useBetDeadline'
 import localStorageService from '@/services/local-storage.service'
 import type { RuleBet } from '@/types/domain'
 import type { LeaderboardColumnRule } from '@/types/leaderboard.types'
-import { FileDown, Info, Lock } from 'lucide-react'
+import { ChevronRight, FileDown, Info, Lock, Users } from 'lucide-react'
 import dynamic from 'next/dynamic'
+import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 
 /**
@@ -273,6 +275,29 @@ export default function LeaderboardPage() {
           refreshing={refreshing || loading}
           onRefresh={forceRefreshTable}
         />
+
+        {groups.length > 1 && selectedGroup && (
+          <Link
+            href={mergedHref({
+              groups: [selectedGroup],
+              season: selectedSeason,
+            })}
+            className="focus-visible:ring-primary-400 flex min-h-14 items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 transition-colors hover:border-white/20 focus-visible:ring-2 focus-visible:outline-none"
+          >
+            <span className="bg-primary-500/15 text-primary-300 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+              <Users className="h-4 w-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-white">
+                Juntar grupos
+              </span>
+              <span className="block text-xs text-gray-400">
+                Veja um ranking único com os participantes de vários grupos
+              </span>
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-gray-500" />
+          </Link>
+        )}
 
         {isPastSeason && (
           <PastSeasonBanner

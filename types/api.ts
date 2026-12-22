@@ -4,7 +4,10 @@
  */
 
 import { type RuleTypeEnum } from '@/constants/constants'
-import { type CurrentRequestBetGroup } from '@/types/domain'
+import {
+  type CurrentRequestBetGroup,
+  type LeaderboardEntry,
+} from '@/types/domain'
 import { type GroupAchievements } from '@/utils/achievements.utils'
 import { type SecondHalfStatus } from '@/utils/second-half.utils'
 
@@ -66,6 +69,35 @@ export interface AdminActionEntryAPIResponse {
   season: number | null
   details: unknown
   createdAt: string
+}
+
+/** A row of the merged ranking: one bet, tagged with its group. */
+export type MergedLeaderboardEntry = LeaderboardEntry & { groupName: string }
+
+/** A group taking part in a merged ranking. */
+export interface MergedLeaderboardGroup {
+  groupId: string
+  name: string
+  participants: number
+  /** Bets visible to everyone (deadline passed or season closed). */
+  revealed: boolean
+  /** Ranking frozen for the season. */
+  closed: boolean
+}
+
+/** Temporary ranking joining several groups (nothing is stored). */
+export interface MergedLeaderboardAPIResponse {
+  season: number
+  /** Group whose rules re-scored every bet; null: each keeps its own points. */
+  rulesGroupId: string | null
+  /** Totals measured the same way (same scoring, or re-scored). */
+  comparable: boolean
+  /** Every group counts points the same way already. */
+  sameScoring: boolean
+  /** Re-scoring allowed: every group's bets are revealed. */
+  canRescore: boolean
+  groups: MergedLeaderboardGroup[]
+  entries: MergedLeaderboardEntry[]
 }
 
 /** One row of the second-half mini-bolão ranking. */

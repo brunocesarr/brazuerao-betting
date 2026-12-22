@@ -10,6 +10,7 @@ import {
   type GroupHistoryAPIResponse,
   type GroupScoringTableAPIResponse,
   type GroupSeasonRulesAPIResponse,
+  type MergedLeaderboardAPIResponse,
   type SeasonRuleAPIResponse,
   type SeasonSummaryAPIResponse,
   type SecondHalfOverviewAPIResponse,
@@ -379,6 +380,24 @@ async function getLeaderboardGroups(season?: number): Promise<UserBetGroup[]> {
 }
 
 /**
+ * Temporary ranking joining several groups. `rules`: 'own' keeps each
+ * group's points; a group id re-scores every bet with that group's rules.
+ * Never cached: it is built on demand and nothing is stored.
+ */
+async function getMergedLeaderboard(
+  groupIds: string[],
+  season: number,
+  rules: string
+): Promise<MergedLeaderboardAPIResponse> {
+  return withAPIErrorHandling(async () => {
+    const { data } = await appBrazuerao.get('/leaderboard/merged', {
+      params: { groups: groupIds.join(','), season, rules },
+    })
+    return data
+  }, `${API_SOURCE}/leaderboard/merged`)
+}
+
+/**
  * Fetches current groups for leaderboard from the Brazuerão API
  */
 async function getScoreForLeaderboardGroup(
@@ -471,6 +490,7 @@ export {
   getIndividualUserScore,
   getLeaderboardGroupRules,
   getLeaderboardGroups,
+  getMergedLeaderboard,
   getScoreForLeaderboardGroup,
   getSeasons,
   getSecondHalf,
