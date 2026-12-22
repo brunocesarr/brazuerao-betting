@@ -35,7 +35,7 @@ NextAuth v4 (JWT) · Tailwind v4 · Radix UI · @dnd-kit · zod · Vitest · Ver
 
 ## Rodando localmente
 
-Pré-requisitos: **Node 22** e **Docker**.
+Pré-requisitos: **Node 26** (versão fixada no `.nvmrc` e em `engines`; com nvm, rode `nvm use`) e **Docker**.
 
 ```
 bash
